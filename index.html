@@ -117,7 +117,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <p class="mut" style="margin-top:0">Each session is built from your teacher’s notes: review the cards that are due, read, write, speak, then wrap up.</p>
 <div id="scope" style="margin-bottom:14px"></div>
 <div class="lens" id="lens"></div>
-<div class="row" style="margin-top:14px"><button id="listenBtn">🎧 Hands-free listening</button><button id="weekBtn">📝 Weekly summary for my teacher</button></div>
+<div class="row" style="margin-top:14px"><button class="p" id="convoBtn">💬 Conversation practice</button><button id="listenBtn">🎧 Hands-free listening</button><button id="weekBtn">📝 Weekly summary for my teacher</button></div>
 <div class="legend" id="legend" style="margin-top:14px"></div>
 </div>
 <div>
@@ -205,6 +205,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 </section>
 
 <section id="listen" hidden></section>
+<section id="convo" hidden></section>
 <section id="settings" hidden>
 <h2 style="margin-top:8px">Tune your sessions</h2>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px">
@@ -255,6 +256,19 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .flash{transition:transform .15s,opacity .15s}.flash.sw-r{transform:translateX(60px) rotate(3deg);opacity:.3}.flash.sw-l{transform:translateX(-60px) rotate(-3deg);opacity:.3}.flash.sw-u{transform:translateY(-50px);opacity:.3}
 .swipehint{display:none}@media (hover:none){.swipehint{display:block}.keyhint{display:none}}
 .lmctl button{font-size:22px;min-width:64px}
+</style>
+<style>
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.seg button.on{background:var(--blue);color:#fff;border-color:transparent}
+.scen{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
+.scen button{text-align:left;display:flex;flex-direction:column;gap:2px;padding:10px 12px}.scen button.on{border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 10%,var(--card))}
+.cvtop{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:8px 0 8px}
+.goals{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 8px}.goals .ok{color:var(--ok)}
+#chat{display:flex;flex-direction:column;gap:10px;margin:12px 0;max-height:min(60vh,620px);overflow-y:auto;padding:4px}
+.bub{max-width:85%;padding:10px 14px;border-radius:16px;font-size:18px}.bub.ai{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+.bub.me{align-self:flex-end;background:var(--blue);color:#fff;border-bottom-right-radius:4px}.bub.me .fix{background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 10px;margin-top:6px;font-size:14px}
+.bub button{min-height:30px;padding:2px 10px;font-size:13px}.bub.typing{opacity:.6;letter-spacing:3px}
+.cvbar{display:flex;gap:6px;align-items:flex-end}.cvbar textarea{min-height:48px;flex:1;resize:none;font-size:17px}
+@media (max-width:640px){#chat{max-height:none;overflow:visible}body:has(#convo:not([hidden])) .cvbar{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0}}
 </style>
 <script src="/config.js"></script>
 <script>
@@ -313,7 +327,7 @@ async function signIn(other){if(!Auth.tc){status('Google sign-in is still loadin
 $('#signIn').onclick=()=>signIn(false);$('#otherAcct').onclick=e=>{e.preventDefault();signIn(true)};
 $('#signOut').onclick=async()=>{if(S.sess)await endSession(true);await Store.flush();
  Auth.token=null;Auth.exp=0;S.user=null;try{localStorage.removeItem('kc_sess');localStorage.removeItem('kc_user')}catch{}S.items={};S.cfg=structuredClone(DEF);S.history=[];S.stats={};Store.fileId=null;stopListen();
- for(const s of ['home','session','notes','sources','settings','listen'])$('#'+s).hidden=true;
+ for(const s of ['home','session','notes','sources','settings','listen','convo'])$('#'+s).hidden=true;CV.on=false;CV.turns=[];
  $('#acct').hidden=true;$('#nav').hidden=true;$('#signin').hidden=false;$('#saveT').textContent='';status('Signed out.');renderSignInBtn()};
 function renderSignInBtn(){let h='';try{h=localStorage.getItem('kc_hint')||''}catch{}$('#signInT').textContent=h?'Continue as '+h:'Sign in with Google';$('#otherAcct').hidden=!h}
 
@@ -388,7 +402,7 @@ const DICT=(()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecogniti
   stop(){try{rec&&rec.stop()}catch{}return Promise.resolve()}}})();
 
 /* ---------- navigation ---------- */
-function show(v){if(v!=='listen'&&typeof LM!=='undefined'&&LM.on)stopListen();for(const s of ['home','session','notes','sources','settings','listen'])$('#'+s).hidden=s!==v;
+function show(v){if(v!=='listen'&&typeof LM!=='undefined'&&LM.on)stopListen();for(const s of ['home','session','notes','sources','settings','listen','convo'])$('#'+s).hidden=s!==v;if(v!=='convo'&&typeof TTS!=='undefined'&&TTS&&!$('#convo').hidden)TTS.stop();
  document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));
  applyKoScale();if(v==='home')renderHome();if(v==='notes')renderNotes();if(v==='sources')renderSources();if(v==='settings')renderSettings()}
 $('#nav').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;closePop();if(S.sess)await endSession(true);show(b.dataset.v)});
@@ -453,7 +467,7 @@ function renderHome(){const n=list().length,d=due().length;
  const r=getResume();$('#resume').innerHTML=r?`<div class="resume"><div><b>Pick up where you left off?</b><div class="sm mut">${r.practice?'Practice':r.min+'-minute session'} · ${MODES[r.plan[r.i][0]].n} part</div></div><div class="row"><button class="p" id="resGo">Resume</button><button id="resNo">Discard</button></div></div>`:'';
  if(r){$('#resGo').onclick=resumeSession;$('#resNo').onclick=()=>{clearResume();renderHome()}}}
 $('#mist').addEventListener('click',e=>{const b=e.target.closest('[data-prac]');if(b)startPractice(b.dataset.prac)});
-$('#listenBtn').onclick=()=>openListen();$('#weekBtn').onclick=()=>openWeekly();
+$('#listenBtn').onclick=()=>openListen();$('#convoBtn').onclick=()=>{if(!S.user)return;openConvo()};$('#weekBtn').onclick=()=>openWeekly();
 $('#lens').addEventListener('click',e=>{const b=e.target.closest('.len');if(!b)return;if(!list().length){status('Add some notes first: open Sources and choose or paste them.');show('sources');return}startSession(+b.dataset.m)});
 
 /* ---------- session ---------- */
@@ -910,6 +924,99 @@ function applyKoScale(){document.documentElement.style.setProperty('--ks',S.cfg.
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js').catch(()=>{});
 addEventListener('online',()=>{status('Back online.');if(S.user)Store.dirty()});
 addEventListener('offline',()=>status('You’re offline. Flashcards and listening still work; your progress saves when you’re back online.'));
+
+/* ---------- conversation mode ---------- */
+const SCEN=[
+ {id:'lesson',t:'📚 Use my latest lesson',d:'A situation built around your most recent lesson vocab and grammar'},
+ {id:'weekend',t:'🗓 Talking about the weekend',d:'Chat with a Korean friend about what you did and your plans'},
+ {id:'cafe',t:'☕ Ordering at a café',d:'Order drinks, ask about the menu, pay'},
+ {id:'plans',t:'📱 Making plans with a friend',d:'Suggest, agree on a time and place, change plans'},
+ {id:'clinic',t:'🩺 At a physio clinic',d:'You’re the physio: ask a Korean patient about their pain and explain exercises'},
+ {id:'shop',t:'🛍 Shopping',d:'Ask for sizes and colours, prices, exchanges'},
+ {id:'directions',t:'🗺 Asking for directions',d:'Find the station, a café, the bus stop'},
+ {id:'intro',t:'🤝 Meeting someone new',d:'Introduce yourself, job, hobbies, where you live'}];
+const CV={on:false,mode:'structured',scen:null,custom:'',fix:'live',level:'polite',turns:[],setup:null,busy:false,start:0,log:[]};
+const CV_SHAPE='{"reply_ko":"your next line in Korean (1-3 short sentences)","reply_en":"English translation","correction":{"original":"the learner\'s wrong part, or empty","fixed":"corrected Korean","natural":"a more natural way to say their whole message, or empty","why":"short English explanation","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other"},"goals_done":[1],"hint_ko":"a short idea of what the learner could say next, in simple Korean","hint_en":"its English"}';
+function cvBrief(){const st=CV.setup||{};const speech=CV.level==='casual'?'casual 반말 (as close friends)':'polite 해요체';
+ return `You are a friendly Korean conversation partner for an English-speaking learner (level: ${S.cfg.level}). Speak ONLY natural, correct Korean in ${speech}, at a level slightly above the learner's (short sentences, everyday words). Keep each reply to 1-3 short sentences and usually end with a question or prompt so the conversation keeps going. Never switch to English in reply_ko.
+${CV.mode==='structured'?`ROLE-PLAY: ${st.scene||''}\nYour role: ${st.ai_role||''}. Learner's role: ${st.user_role||''}.\nLearner's goals:\n${(st.goals||[]).map((g,i)=>`${i+1}. ${g}`).join('\n')}\nStay in character. Gently steer so the learner can complete the goals, one at a time. In goals_done list the numbers of goals the learner has completed so far (cumulative).`:`FREE CONVERSATION${CV.custom?` about: ${CV.custom}`:''}. Follow the learner's lead, react naturally, show interest and ask follow-up questions. goals_done should be [].`}
+Useful words and grammar from their lessons/teacher notes to bring in naturally when it fits: ${focus(8).map(i=>i.ko).join(', ')||'none yet'}.
+CORRECTIONS: Check the learner's latest message. If it has a real mistake, fill "correction" (keep "original" short; do NOT flag correct Korean). If it was correct but sounded unnatural, put a better version in "natural". If it was fine, leave all correction fields empty. ${CV.fix==='live'?'':'(Corrections are hidden until the end, but still fill them in.)'} Never mention the correction inside reply_ko: just keep talking.`}
+function cvHistory(){return CV.turns.slice(-14).map(t=>(t.who==='me'?'LEARNER: ':'YOU: ')+t.ko).join('\n')}
+function openConvo(){if(CV.on&&CV.turns.length){show('convo');drawConvo();return}show('convo');drawConvoSetup()}
+function drawConvoSetup(){const el=$('#convo');
+ el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">💬 Conversation practice</h2><button id="cvClose">✕ Close</button></div>
+ <div class="card"><div class="seg" id="cvMode"><button data-m="structured" class="${CV.mode==='structured'?'on':''}">🎭 Structured role-play</button><button data-m="free" class="${CV.mode==='free'?'on':''}">🌊 Free flow</button></div>
+ <p class="sm mut" id="cvModeD">${CV.mode==='structured'?'A real-life situation with a role for each of you and a few goals to complete. Great for practising specific phrases.':'Just chat about anything. The AI follows your lead and asks follow-up questions.'}</p>
+ ${CV.mode==='structured'?`<div class="scen">${SCEN.map(s=>`<button data-s="${s.id}" class="${CV.scen===s.id?'on':''}"><b>${s.t}</b><span class="sm mut">${s.d}</span></button>`).join('')}</div><input id="cvCustom" placeholder="…or describe your own situation (e.g. booking a hair appointment)" value="${esc(CV.scen==='custom'?CV.custom:'')}" style="margin-top:10px">`
+ :`<input id="cvCustom" placeholder="Topic (optional), e.g. my DPT course, K-dramas, food" value="${esc(CV.custom)}">`}
+ <div class="row sm" style="margin-top:14px;gap:16px"><label>Corrections <select id="cvFix" style="width:auto"><option value="live"${CV.fix==='live'?' selected':''}>As we go (gentle)</option><option value="end"${CV.fix==='end'?' selected':''}>Only at the end</option></select></label>
+ <label>Speech <select id="cvLvl" style="width:auto"><option value="polite"${CV.level==='polite'?' selected':''}>Polite 해요</option><option value="casual"${CV.level==='casual'?' selected':''}>Casual 반말</option></select></label></div>
+ <div class="row" style="margin-top:16px"><button class="p" id="cvStart">Start conversation</button><span class="sm mut" id="cvMsg"></span></div>
+ <p class="sm mut" style="margin-bottom:0">Speak with 🎙 (Chrome, Edge or Safari) or type. Each reply uses one AI request, so a 10-minute chat is about 15–25 requests.</p></div>`;
+ $('#cvClose').onclick=()=>show('home');
+ $('#cvMode').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;CV.mode=b.dataset.m;CV.custom='';drawConvoSetup()};
+ el.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{CV.scen=b.dataset.s;$('#cvCustom').value='';el.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b))});
+ $('#cvCustom').oninput=e=>{CV.custom=e.target.value;if(CV.mode==='structured'&&e.target.value.trim()){CV.scen='custom';el.querySelectorAll('[data-s]').forEach(x=>x.classList.remove('on'))}};
+ $('#cvStart').onclick=startConvo}
+async function startConvo(){CV.fix=$('#cvFix').value;CV.level=$('#cvLvl').value;CV.custom=($('#cvCustom').value||'').trim();
+ if(CV.mode==='structured'&&!CV.scen){$('#cvMsg').textContent='Pick a situation first.';return}
+ $('#cvStart').disabled=true;$('#cvMsg').textContent='Setting the scene…';
+ const sc=SCEN.find(s=>s.id===CV.scen);const want=CV.mode==='free'?`a free, natural conversation${CV.custom?' about '+CV.custom:''}. scene, roles and goals can be empty`:CV.scen==='custom'?CV.custom:CV.scen==='lesson'?`a realistic everyday situation that uses these recent lesson words and grammar: ${lessonVocab(20)||focus(8).map(i=>i.ko).join(', ')}`:`${sc.t.replace(/^\S+\s/,'')}: ${sc.d}`;
+ try{CV.setup=await ask(`Set up a Korean speaking practice for ${want}. Speech level: ${CV.level==='casual'?'반말':'해요체'}. Give a one-sentence scene description in English, the AI's role and the learner's role (English), ${CV.mode==='free'?'no goals':'3-4 short, concrete goals for the learner (English, e.g. "Ask how much it costs")'}, 6 useful Korean phrases for the learner with English, and the AI's natural opening line in Korean (1-2 short sentences, ending with a question).`,'{"scene":"","ai_role":"","user_role":"","goals":[""],"phrases":[{"ko":"","en":""}],"opening_ko":"","opening_en":""}',{temp:0.6})}
+ catch(e){$('#cvMsg').textContent=e.message;$('#cvStart').disabled=false;return}
+ CV.on=true;CV.start=Date.now();CV.log=[];CV.done=[];CV.turns=[{who:'ai',ko:CV.setup.opening_ko||'안녕하세요!',en:CV.setup.opening_en||''}];drawConvo();speak(CV.turns[0].ko)}
+function bubble(t,i){if(t.who==='ai')return `<div class="bub ai"><div class="ko">${esc(t.ko)}</div><div class="row sm" style="gap:6px;margin-top:4px"><button data-c="say" data-i="${i}">▶</button><button data-c="en" data-i="${i}">EN</button></div><div class="sm mut en" hidden>${esc(t.en)}</div></div>`;
+ const c=t.corr;const show=c&&CV.fix==='live'&&(c.original||c.natural);
+ return `<div class="bub me"><div class="ko">${esc(t.ko)}</div>${show?`<div class="fix sm">${c.original?`✏️ <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b>`:''}${c.natural?`<div>💡 More natural: <span class="ko">${esc(c.natural)}</span></div>`:''}${c.why?`<div class="mut">${esc(c.why)}</div>`:''}</div>`:''}</div>`}
+function drawConvo(){const st=CV.setup||{};const el=$('#convo');
+ el.innerHTML=`<div class="cvtop"><div><b>${CV.mode==='structured'?'🎭 Role-play':'🌊 Free conversation'}</b>${st.scene?`<div class="sm mut">${esc(st.scene)}${st.user_role?` You: ${esc(st.user_role)}.`:''}</div>`:''}</div><button id="cvEnd">Finish & review</button></div>
+ ${(st.goals||[]).filter(Boolean).length?`<div class="goals sm">${st.goals.map((g,i)=>`<span class="${(CV.done||[]).includes(i+1)?'ok':''}">${(CV.done||[]).includes(i+1)?'✅':'⬜'} ${esc(g)}</span>`).join('')}</div>`:''}
+ ${(st.phrases||[]).length?`<details class="sm"><summary>Useful phrases</summary>${st.phrases.map(p=>`<div><span class="ko">${esc(p.ko)}</span> <span class="mut">${esc(p.en)}</span></div>`).join('')}</details>`:''}
+ <div id="chat">${CV.turns.map(bubble).join('')}${CV.busy?'<div class="bub ai typing">…</div>':''}</div>
+ <div id="cvHint" class="sm"></div>
+ <div class="cvbar"><textarea id="cvIn" class="ko" rows="1" placeholder="한국어로 말해 보세요…"></textarea>${DICT?'<button id="cvMic" aria-label="Speak">🎙</button>':''}<button class="p" id="cvSend">Send</button></div>
+ <div class="row sm" style="gap:6px;margin-top:6px"><button id="cvHelp">💡 Help me reply</button><button id="cvRepeat">🔁 Say that again</button><button id="cvSlow">🐢 Slower</button></div>`;
+ const ch=$('#chat');ch.scrollTop=ch.scrollHeight;window.scrollTo(0,document.body.scrollHeight);
+ ch.onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;const t=CV.turns[+b.dataset.i];if(b.dataset.c==='say')speak(t.ko,b);else{const en=b.closest('.bub').querySelector('.en');en.hidden=!en.hidden}};
+ const lastAi=()=>[...CV.turns].reverse().find(t=>t.who==='ai');
+ $('#cvRepeat').onclick=e=>speak(lastAi().ko,e.currentTarget);$('#cvSlow').onclick=e=>speak(lastAi().ko,e.currentTarget,.65);
+ $('#cvHelp').onclick=()=>{const h=CV.hint;$('#cvHint').innerHTML=h&&h.ko?`💡 You could say: <span class="ko">${esc(h.ko)}</span> <span class="mut">(${esc(h.en)})</span>`:`💡 Try answering the question, or use a phrase from “Useful phrases”.`};
+ $('#cvSend').onclick=()=>sendConvo();
+ $('#cvIn').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendConvo()}};
+ $('#cvEnd').onclick=endConvo;
+ const mic=$('#cvMic');if(mic){let on=false;DICT.onFinal(({text})=>{if($('#convo').hidden)return;const box=$('#cvIn');box.value=(box.value?box.value+' ':'')+text});
+  DICT.onState(({state})=>{on=state==='listening';const m=$('#cvMic');if(m){m.textContent=on?'■':'🎙';m.classList.toggle('r',on)}});
+  mic.onclick=()=>{if(on){DICT.stop();return}TTS&&TTS.stop();DICT.start().catch(()=>toast('Couldn’t start the microphone. You can type instead.'))}}}
+async function sendConvo(){const box=$('#cvIn');const txt=box.value.trim();if(!txt||CV.busy)return;DICT&&DICT.stop();
+ const me={who:'me',ko:txt};CV.turns.push(me);CV.busy=true;CV.hint=null;drawConvo();
+ try{const r=await ask(`${cvBrief()}\n\nCONVERSATION SO FAR:\n${cvHistory()}\n\nReply to the learner's last message.`,CV_SHAPE,{temp:0.7});
+  const c=r.correction||{};if(c.original||c.natural){me.corr=c;CV.log.push({...c,said:txt})}
+  CV.done=Array.isArray(r.goals_done)?r.goals_done.map(Number):CV.done;CV.hint={ko:r.hint_ko,en:r.hint_en};
+  CV.turns.push({who:'ai',ko:r.reply_ko||'…',en:r.reply_en||''});CV.busy=false;drawConvo();speak(r.reply_ko)}
+ catch(e){CV.busy=false;CV.turns.pop();drawConvo();$('#cvIn').value=txt;toast(e.message)}}
+async function endConvo(){if(CV.turns.filter(t=>t.who==='me').length===0){CV.on=false;drawConvoSetup();return}
+ TTS&&TTS.stop();DICT&&DICT.stop();const el=$('#convo');el.innerHTML=loadingHTML('Reviewing your conversation…');
+ let r;try{r=await ask(`Review this Korean conversation practice. The learner wrote the LEARNER lines.${CV.mode==='structured'?` Their goals were: ${(CV.setup.goals||[]).join('; ')}.`:''}
+${CV.turns.map(t=>(t.who==='me'?'LEARNER: ':'PARTNER: ')+t.ko).join('\n')}
+
+Corrections already noted during the chat: ${JSON.stringify(CV.log)}
+Give honest, encouraging feedback: what they did well, the most important corrections (all real errors, each with a short English explanation and category), 2-3 better/more natural phrases they could have used, and up to 5 useful words or patterns from this conversation worth adding to their study notes. Do not flag correct Korean.`,'{"summary":"2-3 sentences","score":3,"did_well":[""],"corrections":[{"original":"","fixed":"","why":"","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other"}],"better_phrases":[{"ko":"","en":""}],"new_items":[{"type":"grammar|vocab|expression","ko":"","en":"","note":"","example":""}]}',{temp:0.2})}
+ catch(e){el.innerHTML=`<p class="err">${esc(e.message)}</p><div class="row"><button id="cvRetry">Try again</button><button id="cvBack">Back to the chat</button></div>`;$('#cvRetry').onclick=endConvo;$('#cvBack').onclick=drawConvo;return}
+ logMistakes((r.corrections||[]).map(c=>({original:c.original,fix:c.fixed,why:c.why,category:c.category})));
+ const mins=Math.max(1,Math.round((Date.now()-CV.start)/60e3));S.history.push({id:newId(),date:Date.now(),minutes:mins,planned:mins,misses:(r.corrections||[]).map(c=>c.fixed).slice(0,20),hits:0,kind:'conversation'});Store.dirty();
+ CV.on=false;const done=(CV.done||[]).length,tot=((CV.setup||{}).goals||[]).filter(Boolean).length;
+ el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">Conversation review · ${'★'.repeat(Math.max(1,Math.min(5,+r.score||3)))}</h2><button id="cvClose">✕ Close</button></div><div class="card">
+ <p>${esc(r.summary)}</p>${tot?`<p class="sm">Goals completed: <b>${done} of ${tot}</b></p>`:''}
+ ${(r.did_well||[]).filter(Boolean).length?`<p class="sm"><b>What you did well:</b> ${r.did_well.map(esc).join(' · ')}</p>`:''}
+ <h3 style="margin-top:14px">Corrections</h3>${(r.corrections||[]).map(c=>`<div class="mist"><span class="pill">${esc(c.category||'')}</span> <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b><div class="sm" style="margin-top:4px">${esc(c.why)}</div></div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
+ ${(r.better_phrases||[]).length?`<h3 style="margin-top:14px">Try saying it like this</h3>${r.better_phrases.map(x=>exHTML({ko:x.ko,en:x.en},true)).join('')}`:''}
+ ${(r.new_items||[]).length?`<h3 style="margin-top:14px">Worth adding to your notes</h3><p>${r.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span> <span class="sm mut">${esc(n.en)}</span>`).join('<br>')}</p><button id="cvAdd">Add these to my notes</button>`:''}
+ <details class="sm" style="margin-top:14px"><summary>Full conversation</summary>${CV.turns.map(t=>`<div style="margin:4px 0"><b>${t.who==='me'?'You':'Partner'}:</b> <span class="ko">${esc(t.ko)}</span></div>`).join('')}</details>
+ <div class="row" style="margin-top:14px"><button class="p" id="cvAgain">New conversation</button></div></div>`;
+ el.onclick=e=>{const b=e.target.closest('[data-ex]');if(b)speak(b.dataset.ex,b)};
+ $('#cvClose').onclick=()=>show('home');$('#cvAgain').onclick=()=>{CV.turns=[];drawConvoSetup()};
+ const a=$('#cvAdd');if(a)a.onclick=()=>{a.disabled=true;a.textContent=`Added ${addItems(r.new_items,'conversation')} new items`}}
 
 /* ---------- start ---------- */
 const configured=CFG.GOOGLE_CLIENT_ID&&!/PASTE/.test(CFG.GOOGLE_CLIENT_ID+CFG.GOOGLE_API_KEY+CFG.GOOGLE_APP_ID);
