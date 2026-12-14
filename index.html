@@ -74,7 +74,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <div>
 <h2>Study Korean from your teacher’s notes</h2>
 <p>Sign in with any Google account. The app only opens the notes files you pick from your Drive, and turns them into 5, 15, 30 or 60-minute sessions of review, reading, writing and speaking.</p>
-<div class="row" style="margin:20px 0"><button class="gbtn" id="signIn"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.1 5.3-4.6 7l7.1 5.5c4.2-3.9 7.2-9.6 7.2-17z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.1-5.5c-2 1.4-4.6 2.2-8.8 2.2-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg><span id="signInT">Sign in with Google</span></button></div>
+<div class="row" style="margin:20px 0"><button class="gbtn" id="signIn"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.1 5.3-4.6 7l7.1 5.5c4.2-3.9 7.2-9.6 7.2-17z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.1-5.5c-2 1.4-4.6 2.2-8.8 2.2-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg><span id="signInT">Sign in with Google</span></button><a href="#" id="otherAcct" class="sm" hidden>Use a different Google account</a></div>
 <ul class="promise sm mut">
 <li>Reads only the Docs and Sheets you choose. It can’t see the rest of your Drive.</li>
 <li>Your progress is saved in a hidden app folder in your own Google Drive, so it follows you between computers.</li>
@@ -233,7 +233,7 @@ const Auth={token:null,exp:0,tc:null,pending:null,
  init(){this.tc=google.accounts.oauth2.initTokenClient({client_id:CFG.GOOGLE_CLIENT_ID,scope:SCOPES,
   callback:r=>{const p=this.pending;this.pending=null;if(r.error){p&&p.rej(new Error(r.error_description||r.error));return}
    if(!google.accounts.oauth2.hasGrantedAllScopes(r,'https://www.googleapis.com/auth/drive.file','https://www.googleapis.com/auth/drive.appdata')){p&&p.rej(new Error('Please tick both Google Drive boxes when signing in so the app can read your chosen notes and save your progress.'));return}
-   this.token=r.access_token;this.exp=Date.now()+((+r.expires_in||3600)-120)*1000;p&&p.res()},
+   this.token=r.access_token;this.exp=Date.now()+((+r.expires_in||3600)-120)*1000;try{localStorage.setItem('kc_sess',JSON.stringify({t:this.token,e:this.exp}))}catch{}p&&p.res()},
   error_callback:e=>{const p=this.pending;this.pending=null;p&&p.rej(new Error(e.type==='popup_closed'?'Sign-in window was closed.':e.type==='popup_failed_to_open'?'Your browser blocked the sign-in window. Allow pop-ups for this site.':'Sign-in failed.'))}})},
  request(prompt){return new Promise((res,rej)=>{this.pending={res,rej};const o={prompt};const h=localStorage.getItem('kc_hint');if(prompt===''&&h)o.login_hint=h;this.tc.requestAccessToken(o)})},
  async ensure(){if(this.token&&Date.now()<this.exp)return;await this.request('')}};
@@ -244,25 +244,27 @@ async function gfetch(url,opt={},retry=true){await Auth.ensure();
  if(!r.ok){let m='';try{m=(await r.json()).error.message}catch{}throw new Error(m||('Google Drive error '+r.status))}
  return r}
 
-async function signIn(){if(!Auth.tc){status('Google sign-in is still loading…');return}
+async function enterApp(u){S.user=u;try{localStorage.setItem('kc_hint',u.email);localStorage.setItem('kc_user',JSON.stringify(u))}catch{}
+ $('#acctI').textContent=(u.given_name||u.email||'?')[0].toUpperCase();$('#acctE').textContent=u.email;
+ $('#acct').hidden=false;$('#nav').hidden=false;$('#signin').hidden=true;
+ status('Loading your progress…');await Store.load();
+ status(list().length?`${list().length} study items · ${due().length} due today`:'Welcome! Start by choosing your notes under Sources.');
+ show('home');
+ if(S.cfg.autoSync&&S.cfg.sources.length&&Date.now()-(S.cfg.lastSync||0)>6*36e5)syncAll(true)}
+async function signIn(other){if(!Auth.tc){status('Google sign-in is still loading…');return}
  $('#signIn').disabled=true;
- try{await Auth.request('select_account');
+ let hint='';try{hint=localStorage.getItem('kc_hint')||''}catch{}
+ try{await Auth.request(other||!hint?'select_account':'');
   const u=await (await gfetch('https://www.googleapis.com/oauth2/v3/userinfo')).json();
-  S.user=u;try{localStorage.setItem('kc_hint',u.email)}catch{}
-  $('#acctI').textContent=(u.given_name||u.email||'?')[0].toUpperCase();$('#acctE').textContent=u.email;
-  $('#acct').hidden=false;$('#nav').hidden=false;$('#signin').hidden=true;
-  status('Loading your progress…');await Store.load();
-  status(list().length?`${list().length} study items · ${due().length} due today`:'Welcome! Start by choosing your notes under Sources.');
-  show('home');
-  if(S.cfg.autoSync&&S.cfg.sources.length&&Date.now()-(S.cfg.lastSync||0)>6*36e5)syncAll(true)}
+  await enterApp(u)}
  catch(e){status(e.message)}
  $('#signIn').disabled=false}
-$('#signIn').onclick=signIn;
+$('#signIn').onclick=()=>signIn(false);$('#otherAcct').onclick=e=>{e.preventDefault();signIn(true)};
 $('#signOut').onclick=async()=>{if(S.sess)await endSession(true);await Store.flush();
- Auth.token=null;Auth.exp=0;S.user=null;S.items={};S.cfg=structuredClone(DEF);S.history=[];Store.fileId=null;
+ Auth.token=null;Auth.exp=0;S.user=null;try{localStorage.removeItem('kc_sess');localStorage.removeItem('kc_user')}catch{}S.items={};S.cfg=structuredClone(DEF);S.history=[];Store.fileId=null;
  for(const s of ['home','session','notes','sources','settings'])$('#'+s).hidden=true;
  $('#acct').hidden=true;$('#nav').hidden=true;$('#signin').hidden=false;$('#saveT').textContent='';status('Signed out.');renderSignInBtn()};
-function renderSignInBtn(){let h='';try{h=localStorage.getItem('kc_hint')||''}catch{}$('#signInT').textContent='Sign in with Google'}
+function renderSignInBtn(){let h='';try{h=localStorage.getItem('kc_hint')||''}catch{}$('#signInT').textContent=h?'Continue as '+h:'Sign in with Google';$('#otherAcct').hidden=!h}
 
 /* ---------- progress storage: a private file in the user's own Drive ---------- */
 const FILE='korean-study-progress.json';
@@ -512,6 +514,8 @@ else status('Sign in to start.');
 window.onGisLoad=()=>{if(configured)Auth.init()};
 if(window.google&&google.accounts)window.onGisLoad();
 renderSignInBtn();
+if(configured){try{const s=JSON.parse(localStorage.getItem('kc_sess')||'null'),u=JSON.parse(localStorage.getItem('kc_user')||'null');
+ if(s&&u&&s.e>Date.now()+60e3){Auth.token=s.t;Auth.exp=s.e;enterApp(u).catch(e=>{status(e.message)})}}catch{}}
 }
 </script>
 <script src="https://accounts.google.com/gsi/client" async defer onload="window.onGisLoad&&window.onGisLoad()"></script>
