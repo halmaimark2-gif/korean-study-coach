@@ -172,7 +172,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <h2 style="margin-top:8px">Where your notes come from</h2>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px">
 <div class="card">
-<h3>Google Docs, Sheets, Slides &amp; audio</h3>
+<h3>Docs, Slides, Sheets, PowerPoint, Word, PDF &amp; audio</h3>
 <p class="mut sm" style="margin-top:0">Pick the files your teacher’s notes live in. When you sync, new corrections are pulled in as study items, and items you already have keep their progress.</p>
 <button class="p" id="pickBtn">Choose files from Google Drive</button>
 <p class="mut sm" style="margin:8px 0 0">Tip: in the picker, <b>double-click a folder</b> to open it, then select files. Press <b>Ctrl+A</b> (or hold <b>Ctrl</b>/<b>Shift</b> and click) to pick several at once. Notes your teacher shared with you are under <b>Shared with me</b>.</p>
@@ -228,7 +228,11 @@ const S={items:{},cfg:structuredClone(DEF),history:[],user:null,sess:null};
 const DAY=864e5,DOC='application/vnd.google-apps.document',SHEET='application/vnd.google-apps.spreadsheet',SLIDES='application/vnd.google-apps.presentation';
 const AUDIO_TYPES='audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/m4a,audio/aac,audio/wav,audio/x-wav,audio/ogg,audio/webm,audio/flac';
 const isAudio=m=>/^audio\//.test(m||'');
-const ICON=m=>m===SHEET?'📊':m===SLIDES?'📽️':isAudio(m)?'🎧':'📄';
+const CONVERT={'application/vnd.openxmlformats-officedocument.presentationml.presentation':SLIDES,'application/vnd.ms-powerpoint':SLIDES,
+ 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':DOC,'application/msword':DOC,
+ 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':SHEET,'application/vnd.ms-excel':SHEET,'application/pdf':DOC};
+const kind=m=>CONVERT[m]||m;
+const ICON=m=>m==='application/pdf'?'📕':kind(m)===SHEET?'📊':kind(m)===SLIDES?'📽️':isAudio(m)?'🎧':'📄';
 const status=t=>{$('#statusT').textContent=t};
 
 /* ---------- Google sign-in ---------- */
@@ -484,7 +488,7 @@ $('#autoSync').onchange=e=>{S.cfg.autoSync=e.target.checked;saveCfg()};
 let pickerReady=null;
 function loadPicker(){return pickerReady||(pickerReady=new Promise((res,rej)=>{if(!window.gapi)return rej(new Error('Google Picker didn’t load. Check your connection and reload.'));gapi.load('picker',{callback:res,onerror:()=>rej(new Error('Google Picker failed to load.'))})}))}
 $('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
- const MT=[DOC,SHEET,SLIDES,AUDIO_TYPES].join(','),P=google.picker,mk=()=>new P.DocsView(P.ViewId.DOCS).setMimeTypes(MT).setIncludeFolders(true).setSelectFolderEnabled(false).setMode(P.DocsViewMode.LIST);
+ const MT=[DOC,SHEET,SLIDES,...Object.keys(CONVERT),AUDIO_TYPES].join(','),P=google.picker,mk=()=>new P.DocsView(P.ViewId.DOCS).setMimeTypes(MT).setIncludeFolders(true).setSelectFolderEnabled(false).setMode(P.DocsViewMode.LIST);
  const myDrive=mk().setParent('root').setLabel('My Drive (folders)');
  const shared=mk().setOwnedByMe(false).setLabel('Shared with me');
  const drives=mk().setEnableDrives(true).setLabel('Shared drives');
@@ -495,7 +499,15 @@ $('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
   saveCfg();renderSources();$('#syncMsg').textContent=n?`Linked ${n} file${n===1?'':'s'}. Press Sync now to pull in your notes.`:'Those files were already linked.'}).build().setVisible(true)}
  catch(e){$('#syncMsg').textContent=e.message}};
 const hash=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return String(h)};
-async function readFile(s){const mt=s.mimeType===SHEET?'text/csv':'text/plain';/* Docs, Slides: text; Sheets: first tab as CSV */return (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}/export?mimeType=${encodeURIComponent(mt)}`)).text()}
+async function exportText(id,m){const mt=m===SHEET?'text/csv':'text/plain';return (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(mt)}`)).text()}
+/* Docs, Slides: text; Sheets: first tab as CSV. PowerPoint, Word, Excel and PDF files are copied into a temporary
+   Google version (which Drive converts, reading text from PDFs too), read, and the temporary copy is deleted. */
+async function readFile(s){if(!CONVERT[s.mimeType])return exportText(s.id,s.mimeType);
+ const target=CONVERT[s.mimeType];let tmp;
+ try{tmp=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'(temporary) '+s.title,mimeType:target})})).json()}
+ catch(e){throw new Error('Couldn’t convert this file to read it'+(/copy|download|permission/i.test(e.message)?' – the owner may have turned off copying/downloading.':': '+e.message))}
+ try{return await exportText(tmp.id,target)}
+ finally{gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(tmp.id)}`,{method:'DELETE'}).catch(()=>{})}}
 async function extract(text,source){const have=list().map(i=>i.ko).slice(0,300).join(' | ');
  const r=await ask(`These are a Korean teacher's lesson notes for the learner (they may mix Korean and English, and may include corrections like wrong → right). Pull out every concrete thing the learner should study or fix: grammar points, vocabulary, pronunciation issues, set expressions, and corrected mistakes. Keep each item small and specific. Use the teacher's wording for the note where possible. Skip anything already in this list: ${have||'(none)'}\n\nNOTES:\n"""${text.slice(0,40000)}"""`,'{"items":[{"type":"grammar|vocab|pronunciation|expression","ko":"Korean form or phrase","en":"meaning in English","note":"what to fix or remember"}]}');
  return addItems(r.items,source)}
@@ -509,6 +521,8 @@ async function syncAll(auto){const msg=$('#syncMsg');const L=S.cfg.sources||[];i
  for(const s of L){msg.textContent=`Reading ${s.title}…`;if(auto)status(`Syncing ${s.title}…`);
   try{if(isAudio(s.mimeType)){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime,size&supportsAllDrives=true`)).json();const h=m.md5Checksum||(m.modifiedTime+':'+m.size);
     if(h!==s.hash){changed++;msg.textContent=`Listening to ${s.title} and transcribing… (this can take up to a minute)`;total+=await transcribe(s);s.hash=h}}
+   else if(CONVERT[s.mimeType]){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime&supportsAllDrives=true`)).json();const ck=m.md5Checksum||m.modifiedTime;
+    if(ck!==s.src){const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title);s.hash=h}s.src=ck}}
    else{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title);s.hash=h}}
    s.lastSync=Date.now()}
   catch(e){msg.textContent=`${s.title}: ${e.message}`;if(auto)status(`Sync stopped at ${s.title}: ${e.message}`);$('#syncBtn').disabled=false;saveCfg();return}}
