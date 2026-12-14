@@ -547,10 +547,10 @@ $('#linked').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
  S.cfg.sources.splice(+b.dataset.i,1);saveCfg();renderSources()};
 $('#autoSync').onchange=e=>{S.cfg.autoSync=e.target.checked;saveCfg()};
 $('#linked').addEventListener('change',e=>{const r=e.target.dataset.role,a=e.target.dataset.about;
- if(r!==undefined){const s=S.cfg.sources[+r];s.role=e.target.value;s.hash='';s.src='';
+ if(r!==undefined){const s=S.cfg.sources[+r];s.role=e.target.value;s.hash='';s.src='';s.seen=null;
   for(const it of list())if(it.source===s.title||it.source===s.title+' (audio)'){it.focus=s.role==='focus'}
   Store.dirty();$('#syncMsg').textContent=`${s.title} is now ${ROLE_LABEL[s.role]}. Items updated; press Sync now to re-read it.`}
- if(a!==undefined){const s=S.cfg.sources[+a];s.about=e.target.value.trim().slice(0,500);s.hash='';s.src='';Store.dirty();$('#syncMsg').textContent='Saved. Press Sync now to re-read that file with your instructions.'}});
+ if(a!==undefined){const s=S.cfg.sources[+a];s.about=e.target.value.trim().slice(0,500);s.hash='';s.src='';s.seen=null;Store.dirty();$('#syncMsg').textContent='Saved. Press Sync now to re-read that file with your instructions.'}});
 let pickerReady=null;
 function loadPicker(){return pickerReady||(pickerReady=new Promise((res,rej)=>{if(!window.gapi)return rej(new Error('Google Picker didn’t load. Check your connection and reload.'));gapi.load('picker',{callback:res,onerror:()=>rej(new Error('Google Picker failed to load.'))})}))}
 $('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
@@ -613,25 +613,39 @@ async function transcribe(s){await Auth.ensure();
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`Transcription failed (${r.status})`);
  const d=parseJSON(j.text);s.transcript=(d.transcript||[]).filter(t=>t&&t.ko).slice(0,80).map(t=>({ko:String(t.ko).slice(0,300),en:String(t.en||'').slice(0,300)}));
  return addItems(d.items,s.title+' (audio)',{focus:roleOf(s)==='focus'})}
+const lineKey=l=>{const t=l.trim().replace(/\s+/g,' ');let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return (h>>>0).toString(36)};
+// Send only lines we haven't read before. Big first reads are split across syncs (about 55k characters each).
+async function syncText(s,txt,msg){const lines=String(txt).split('\n');
+ if(!s.seen&&s.hash===hash(txt)){s.seen=[...new Set(lines.filter(l=>l.trim()).map(lineKey))];return {n:0,changed:false}}
+ const seen=new Set(s.seen||[]);const first=!seen.size;let out='',gap=false,more=false;const took=[];
+ for(const l of lines){if(!l.trim()){gap=true;continue}const k=lineKey(l);if(seen.has(k))  {gap=true;continue}
+  if(out.length+l.length>55000){more=true;break}
+  out+=(gap&&out?'\n':'')+l+'\n';gap=false;took.push(k)}
+ s.hash=hash(txt);if(!took.length){s.more=false;return {n:0,changed:false}}
+ msg.textContent=`Finding ${first?'':'new '}study items in ${s.title}…`;
+ const about=(s.about||'')+(first?'':' (Only the newly added part of this file is shown.)');
+ const n=await extract(out,s.title,st=>msg.textContent=`Finding ${first?'':'new '}study items in ${s.title} (${st})…`,{role:roleOf(s),about:about.trim()});
+ for(const k of took)seen.add(k);s.seen=[...seen];s.more=more;return {n,changed:true}}
 async function syncAll(auto){const msg=$('#syncMsg');const L=S.cfg.sources||[];if(!L.length){msg.textContent='Choose some notes or audio first.';return}
  $('#syncBtn').disabled=true;let total=0,changed=0;
  for(const s of L){msg.textContent=`Reading ${s.title}…`;if(auto)status(`Syncing ${s.title}…`);
   try{if(isAudio(s.mimeType)){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime,size&supportsAllDrives=true`)).json();const h=m.md5Checksum||(m.modifiedTime+':'+m.size);
     if(h!==s.hash){changed++;msg.textContent=`Listening to ${s.title} and transcribing… (this can take up to a minute)`;total+=await transcribe(s);s.hash=h}}
    else if(CONVERT[s.mimeType]){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime&supportsAllDrives=true`)).json();const ck=m.md5Checksum||m.modifiedTime;
-    if(ck!==s.src){const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`,{role:roleOf(s),about:s.about});s.hash=h}s.src=ck}}
-   else{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`,{role:roleOf(s),about:s.about});s.hash=h}}
+    if(ck!==s.src||s.more||!s.seen){const r=await syncText(s,await readFile(s),msg);if(r.changed)changed++;total+=r.n;s.src=ck}}
+   else{const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=modifiedTime,version&supportsAllDrives=true`)).json();const ck=(m.version||'')+':'+(m.modifiedTime||'');
+    if(ck!==s.src||s.more||!s.seen){const r=await syncText(s,await readFile(s),msg);if(r.changed)changed++;total+=r.n;s.src=ck}}
    s.lastSync=Date.now()}
   catch(e){msg.textContent=`${s.title}: ${e.message}`;if(auto)status(`Sync stopped at ${s.title}: ${e.message}`);$('#syncBtn').disabled=false;saveCfg();return}}
  S.cfg.lastSync=Date.now();saveCfg();$('#syncBtn').disabled=false;
- const t=changed?`Synced: ${total} new item${total===1?'':'s'} added.`:'Synced: no changes in your files.';msg.textContent=t;status(t);renderSources();if(!$('#home').hidden)renderHome()}
+ const left=L.some(x=>x.more);const t=(changed?`Synced: ${total} new item${total===1?'':'s'} added.`:'Synced: no changes in your files.')+(left?' Some files are long, so press Sync again to read the rest.':'');msg.textContent=t;status(t);renderSources();if(!$('#home').hidden)renderHome()}
 $('#syncBtn').onclick=()=>syncAll(false);
 $('#rebuildBtn').onclick=async e=>{const btn=e.currentTarget;
  if(!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Sure? Click again to rebuild';setTimeout(()=>{delete btn.dataset.sure;btn.textContent='Rebuild study items from my files'},6000);return}
  delete btn.dataset.sure;btn.textContent='Rebuild study items from my files';
  const titles=new Set((S.cfg.sources||[]).flatMap(s=>[s.title,s.title+' (audio)']));let removed=0;
  for(const it of list()){if(titles.has(it.source)&&!(it.reps>0)&&!(it.hits>0)&&!(it.misses>0)){delete S.items[it.id];removed++}}
- for(const s of S.cfg.sources||[]){s.hash='';s.src=''}
+ for(const s of S.cfg.sources||[]){s.hash='';s.src='';s.seen=null;s.more=false}
  Store.dirty();$('#syncMsg').textContent=`Removed ${removed} unreviewed items. Re-reading your files…`;await syncAll(false)};
 $('#pasteBtn').onclick=async()=>{const t=$('#pasteBox').value.trim();if(!t)return;$('#pasteBtn').disabled=true;$('#pasteMsg').textContent='Reading your notes…';
  try{const n=await extract(t,'pasted',st=>$('#pasteMsg').textContent=`Reading your notes (${st})…`);$('#pasteMsg').textContent=`Added ${n} new item${n===1?'':'s'}.`;$('#pasteBox').value=''}catch(e){$('#pasteMsg').textContent=e.message}$('#pasteBtn').disabled=false};
