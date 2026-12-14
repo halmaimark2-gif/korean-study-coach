@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Korean study coach</title>
+<meta name="description" content="Turn your Korean teacher's notes into timed study sessions: review, reading, writing and speaking.">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0047a0">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1220);--ink:light-dark(#111418,#eef1f6);--mut:light-dark(#5b6270,#9aa3b4);--line:light-dark(#e3e6ec,#243049);--card:light-dark(#f5f7fb,#141c2e);--blue:light-dark(#0047a0,#5b93ff);--blueBg:light-dark(#0047a0,#0f2a63);--red:light-dark(#cd2e3a,#ff5c68);--ok:light-dark(#11804a,#3ccf86)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.1;margin:0 0 .4em}h2{font-size:clamp(24px,4vw,34px);font-weight:900}h3{font-size:19px}
+.ko{font-family:"Gowun Batang","Noto Sans KR",serif}
+button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer;border-radius:10px;padding:10px 16px;min-height:44px;background:var(--card);border:1px solid var(--line);font-weight:500}
+button.p{background:var(--blue);color:#fff;border-color:transparent}button.r{background:var(--red);color:#fff;border-color:transparent}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+textarea{min-height:120px;resize:vertical}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.mut{color:var(--mut)}.sm{font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,3vw,24px)}
+.pill{display:inline-block;font-size:13px;padding:2px 10px;border-radius:99px;border:1px solid var(--line)}
+.err{color:var(--red)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--blueBg);color:#fff}
+header .wrap{display:flex;align-items:center;gap:16px;padding-block:14px;flex-wrap:wrap}
+header h1{font-size:22px;margin:0;font-weight:900;flex:1}
+header h1 span{color:#ffb3b8;font-family:"Gowun Batang",serif}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav button,#acct button{background:transparent;color:#fff;border-color:transparent;opacity:.85}
+nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
+#acct{display:flex;align-items:center;gap:8px;font-size:14px}
+#acct b{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#fff;color:var(--blueBg)}
+#status{font-size:13px;padding:6px 0;color:var(--mut);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+</style>
+<header><div class="wrap">
+<h1><span>공부</span> Korean study coach</h1>
+<nav id="nav" hidden>
+<button data-v="home" aria-current="true">Study</button>
+<button data-v="notes">My notes</button>
+<button data-v="sources">Sources</button>
+<button data-v="settings">Settings</button>
+</nav>
+<div id="acct" hidden><b id="acctI"></b><span id="acctE"></span><button id="signOut">Sign out</button></div>
+</div></header>
+<div class="wrap"><div id="status"><span id="statusT">Loading…</span><span id="saveT"></span></div></div>
+
+<style>
+#signin{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:32px;align-items:center;padding:clamp(20px,6vw,70px) 0}
+@media(max-width:820px){#signin{grid-template-columns:minmax(0,1fr)}}
+#signin h2{font-size:clamp(34px,6vw,52px);line-height:1.05}
+.gbtn{display:inline-flex;align-items:center;gap:12px;background:#fff;color:#1f1f1f;border:1px solid #747775;font-weight:500;padding:10px 20px}
+.gbtn svg{width:20px;height:20px}
+.hangul{font-family:"Gowun Batang",serif;font-size:clamp(90px,16vw,180px);line-height:1;color:var(--blue);text-align:center}
+.hangul span{color:var(--red)}
+.promise li{margin:6px 0}
+</style>
+<main class="wrap">
+<section id="signin">
+<div>
+<h2>Study Korean from your teacher’s notes</h2>
+<p>Sign in with any Google account. The app only opens the notes files you pick from your Drive, and turns them into 5, 15, 30 or 60-minute sessions of review, reading, writing and speaking.</p>
+<div class="row" style="margin:20px 0"><button class="gbtn" id="signIn"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.1 5.3-4.6 7l7.1 5.5c4.2-3.9 7.2-9.6 7.2-17z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.1-5.5c-2 1.4-4.6 2.2-8.8 2.2-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg><span id="signInT">Sign in with Google</span></button></div>
+<ul class="promise sm mut">
+<li>Reads only the Docs and Sheets you choose. It can’t see the rest of your Drive.</li>
+<li>Your progress is saved in a hidden app folder in your own Google Drive, so it follows you between computers.</li>
+<li>Each person who signs in gets their own notes and progress.</li>
+</ul>
+<p id="cfgWarn" class="err sm" hidden>This app isn’t set up yet: fill in config.js with your Google project’s details (see README).</p>
+</div>
+<div class="hangul" aria-hidden="true">한<span>국</span>어</div>
+</section>
+
+<style>
+#home .hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;align-items:start;margin:8px 0 28px}
+@media(max-width:820px){#home .hero{grid-template-columns:minmax(0,1fr)}}
+.lens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.len{text-align:left;padding:18px;border-radius:16px;background:var(--bg);border:2px solid var(--line);display:flex;flex-direction:column;gap:10px}
+.len:hover{border-color:var(--blue)}
+.len b{font-size:34px;font-weight:900;line-height:1;color:var(--blue)}
+.len b small{font-size:15px;font-weight:500;color:var(--mut)}
+.bar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--line)}
+.bar i{display:block;height:100%}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.stat{padding:14px;border-radius:14px;background:var(--bg);border:1px solid var(--line)}
+.stat b{display:block;font-size:30px;font-weight:900;line-height:1.1}
+.stat span{font-size:13px;color:var(--mut)}
+.weak li{margin:6px 0}
+</style>
+<section id="home" hidden>
+<div class="hero">
+<div class="card">
+<h2>How long have you got?</h2>
+<p class="mut" style="margin-top:0">Each session is built from your teacher’s notes: review the cards that are due, read, write, speak, then wrap up.</p>
+<div class="lens" id="lens"></div>
+<div class="legend" id="legend" style="margin-top:14px"></div>
+</div>
+<div>
+<div class="stats" id="stats"></div>
+<div class="card">
+<h3>Weakest spots right now</h3>
+<ol class="weak" id="weak"></ol>
+</div>
+</div>
+</div>
+</section>
+
+<style>
+#session .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 14px}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.steps span{font-size:13px;padding:4px 12px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
+.steps span.on{background:var(--blue);color:#fff;border-color:transparent}
+.steps span.done{color:var(--ok);border-color:var(--ok)}
+.timer{font-size:28px;font-weight:900;font-variant-numeric:tabular-nums;color:var(--blue)}
+.timer.up{color:var(--red)}
+.flash{text-align:center;padding:clamp(24px,5vw,48px) 16px}
+.flash .big{font-size:clamp(30px,6vw,52px);font-weight:700;line-height:1.2}
+.grades{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:18px}
+.passage{font-size:20px;line-height:1.9}
+.passage .w{cursor:pointer;border-bottom:1px dotted var(--mut)}
+.passage .w:hover{color:var(--blue)}
+.gloss{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;font-size:14px}
+.q{margin:14px 0}.q button{display:block;width:100%;text-align:left;margin:6px 0}
+.q button.right{border-color:var(--ok);color:var(--ok)}.q button.wrong{border-color:var(--red);color:var(--red)}
+.mist{border-left:4px solid var(--red);padding:8px 12px;margin:8px 0;background:var(--bg);border-radius:0 10px 10px 0}
+.sent{padding:14px;border-radius:12px;background:var(--bg);border:1px solid var(--line);margin:10px 0}
+.sent .ko{font-size:22px}
+.res{padding:12px 0;border-top:1px solid var(--line)}
+.res a{color:var(--blue);margin-right:14px;font-size:14px}
+.loading{padding:30px;text-align:center;color:var(--mut)}
+</style>
+<section id="session" hidden>
+<div class="top">
+<div class="steps" id="steps"></div>
+<div class="row"><span class="timer" id="timer">0:00</span><button id="endBtn">End session</button></div>
+</div>
+<div class="card" id="stage"></div>
+<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="p" id="nextBtn">Next part →</button></div>
+</section>
+
+<section id="notes" hidden>
+<div class="row" style="justify-content:space-between;margin:8px 0 14px">
+<h2 style="margin:0">My notes</h2>
+<div class="row"><select id="nFilter" style="width:auto"><option value="">All types</option><option>grammar</option><option>vocab</option><option>pronunciation</option><option>expression</option></select><input id="nSearch" placeholder="Search" style="width:180px"><button class="p" id="addBtn">Add item</button></div>
+</div>
+<div id="addForm" class="card" hidden style="margin-bottom:14px">
+<div class="row"><select id="fType" style="width:auto"><option>grammar</option><option>vocab</option><option>pronunciation</option><option>expression</option></select><input id="fKo" placeholder="Korean (e.g. -(으)ㄹ 때)" style="flex:1 1 200px"><input id="fEn" placeholder="Meaning" style="flex:1 1 200px"></div>
+<input id="fNote" placeholder="Teacher’s note / what to fix" style="margin-top:8px">
+<div class="row" style="margin-top:8px"><button class="p" id="fSave">Save</button><button id="fCancel">Cancel</button></div>
+</div>
+<div style="overflow-x:auto"><table id="nTable" style="width:100%;border-collapse:collapse"></table></div>
+</section>
+<style>#nTable th,#nTable td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}#nTable th{font-size:13px;color:var(--mut);font-weight:500}</style>
+
+<section id="sources" hidden>
+<h2 style="margin-top:8px">Where your notes come from</h2>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px">
+<div class="card">
+<h3>Google Docs &amp; Sheets</h3>
+<p class="mut sm" style="margin-top:0">Pick the files your teacher’s notes live in. When you sync, new corrections are pulled in as study items, and items you already have keep their progress.</p>
+<button class="p" id="pickBtn">Choose files from Google Drive</button>
+<h3 style="margin-top:18px">Linked files</h3>
+<div id="linked"></div>
+<div class="row" style="margin-top:12px"><button class="p" id="syncBtn">Sync now</button><label class="row sm"><input type="checkbox" id="autoSync" style="width:auto"> Sync automatically when I sign in</label></div>
+<p id="syncMsg" class="sm mut"></p>
+</div>
+<div class="card">
+<h3>Paste notes</h3>
+<p class="mut sm" style="margin-top:0">You can also paste notes from a message or anywhere else. Korean, English or a mix is fine.</p>
+<textarea id="pasteBox" placeholder="e.g. 저는 학생이에요 ✗ 저는 학생 이에요: no space before 이에요. Practise ㄹ받침 + 이 linking (일이 → [이리])."></textarea>
+<div class="row" style="margin-top:8px"><button class="p" id="pasteBtn">Turn into study items</button></div>
+<p id="pasteMsg" class="sm mut"></p>
+</div>
+</div>
+</section>
+
+<section id="settings" hidden>
+<h2 style="margin-top:8px">Tune your sessions</h2>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px">
+<div class="card">
+<h3>Your level</h3>
+<select id="sLevel"><option value="beginner">Beginner (TOPIK I, level 1–2)</option><option value="lower-intermediate">Lower intermediate (TOPIK 3)</option><option value="intermediate">Intermediate (TOPIK 4)</option><option value="advanced">Advanced (TOPIK 5–6)</option></select>
+<h3 style="margin-top:18px">Instructions for the AI tutor</h3>
+<p class="mut sm" style="margin-top:0">Applied to every passage, prompt and correction: the speech level, topics you like, or how strict to be.</p>
+<textarea id="sInstr" placeholder="e.g. Use 해요체. Include everyday topics and some physio/clinic vocabulary. Explain corrections in simple English."></textarea>
+<h3 style="margin-top:18px">Voice speed</h3>
+<input type="range" id="sRate" min="0.6" max="1.3" step="0.05"> <span id="sRateV" class="sm mut"></span>
+<p class="sm mut" id="voiceInfo"></p>
+</div>
+<div class="card">
+<h3>Session mix</h3>
+<p class="mut sm" style="margin-top:0">How each session’s time is split. The 5-minute session is always quick review plus speaking.</p>
+<div id="mix"></div>
+<div class="row" style="margin-top:14px"><button class="p" id="sSave">Save settings</button><span id="sMsg" class="sm mut"></span></div>
+</div>
+</div>
+</section>
+</main>
+<footer class="wrap sm mut" style="padding-block:28px">Corrections are written by AI (Google Gemini), so double-check anything that surprises you with your teacher.</footer>
+
+<script src="/config.js"></script>
+<script>
+{
+const CFG=window.APP_CONFIG||{};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MODES={review:{n:'Review',c:'#0047a0'},reading:{n:'Reading',c:'#3d8bfd'},writing:{n:'Writing',c:'#cd2e3a'},speaking:{n:'Speaking',c:'#f08a24'},wrap:{n:'Wrap-up',c:'#7a8394'}};
+const DEF={level:'lower-intermediate',instr:'',rate:0.9,mix:{review:20,reading:25,writing:25,speaking:20,wrap:10},sources:[],autoSync:false,lastSync:0};
+const S={items:{},cfg:structuredClone(DEF),history:[],user:null,sess:null};
+const DAY=864e5,DOC='application/vnd.google-apps.document',SHEET='application/vnd.google-apps.spreadsheet';
+const status=t=>{$('#statusT').textContent=t};
+
+/* ---------- Google sign-in ---------- */
+const SCOPES='openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
+const Auth={token:null,exp:0,tc:null,pending:null,
+ init(){this.tc=google.accounts.oauth2.initTokenClient({client_id:CFG.GOOGLE_CLIENT_ID,scope:SCOPES,
+  callback:r=>{const p=this.pending;this.pending=null;if(r.error){p&&p.rej(new Error(r.error_description||r.error));return}
+   if(!google.accounts.oauth2.hasGrantedAllScopes(r,'https://www.googleapis.com/auth/drive.file','https://www.googleapis.com/auth/drive.appdata')){p&&p.rej(new Error('Please tick both Google Drive boxes when signing in so the app can read your chosen notes and save your progress.'));return}
+   this.token=r.access_token;this.exp=Date.now()+((+r.expires_in||3600)-120)*1000;p&&p.res()},
+  error_callback:e=>{const p=this.pending;this.pending=null;p&&p.rej(new Error(e.type==='popup_closed'?'Sign-in window was closed.':e.type==='popup_failed_to_open'?'Your browser blocked the sign-in window. Allow pop-ups for this site.':'Sign-in failed.'))}})},
+ request(prompt){return new Promise((res,rej)=>{this.pending={res,rej};const o={prompt};const h=localStorage.getItem('kc_hint');if(prompt===''&&h)o.login_hint=h;this.tc.requestAccessToken(o)})},
+ async ensure(){if(this.token&&Date.now()<this.exp)return;await this.request('')}};
+
+async function gfetch(url,opt={},retry=true){await Auth.ensure();
+ const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+Auth.token}});
+ if(r.status===401&&retry){Auth.exp=0;return gfetch(url,opt,false)}
+ if(!r.ok){let m='';try{m=(await r.json()).error.message}catch{}throw new Error(m||('Google Drive error '+r.status))}
+ return r}
+
+async function signIn(){if(!Auth.tc){status('Google sign-in is still loading…');return}
+ $('#signIn').disabled=true;
+ try{await Auth.request('select_account');
+  const u=await (await gfetch('https://www.googleapis.com/oauth2/v3/userinfo')).json();
+  S.user=u;try{localStorage.setItem('kc_hint',u.email)}catch{}
+  $('#acctI').textContent=(u.given_name||u.email||'?')[0].toUpperCase();$('#acctE').textContent=u.email;
+  $('#acct').hidden=false;$('#nav').hidden=false;$('#signin').hidden=true;
+  status('Loading your progress…');await Store.load();
+  status(list().length?`${list().length} study items · ${due().length} due today`:'Welcome! Start by choosing your notes under Sources.');
+  show('home');
+  if(S.cfg.autoSync&&S.cfg.sources.length&&Date.now()-(S.cfg.lastSync||0)>6*36e5)syncAll(true)}
+ catch(e){status(e.message)}
+ $('#signIn').disabled=false}
+$('#signIn').onclick=signIn;
+$('#signOut').onclick=async()=>{if(S.sess)await endSession(true);await Store.flush();
+ Auth.token=null;Auth.exp=0;S.user=null;S.items={};S.cfg=structuredClone(DEF);S.history=[];Store.fileId=null;
+ for(const s of ['home','session','notes','sources','settings'])$('#'+s).hidden=true;
+ $('#acct').hidden=true;$('#nav').hidden=true;$('#signin').hidden=false;$('#saveT').textContent='';status('Signed out.');renderSignInBtn()};
+function renderSignInBtn(){let h='';try{h=localStorage.getItem('kc_hint')||''}catch{}$('#signInT').textContent='Sign in with Google'}
+
+/* ---------- progress storage: a private file in the user's own Drive ---------- */
+const FILE='korean-study-progress.json';
+const Store={fileId:null,timer:null,busy:null,
+ key(){return 'kc_cache_'+(S.user&&S.user.sub)},
+ apply(d){if(!d)return;S.items=d.items||{};S.history=d.history||[];S.cfg={...structuredClone(DEF),...(d.cfg||{}),mix:{...DEF.mix,...((d.cfg||{}).mix||{})}}},
+ async load(){let d=null;
+  try{const q=encodeURIComponent(`name='${FILE}'`);const r=await (await gfetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,modifiedTime)`)).json();
+   const f=(r.files||[])[0];if(f){this.fileId=f.id;d=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).json()}}
+  catch(e){status('Couldn’t load from Drive, using this computer’s copy: '+e.message)}
+  if(!d){try{d=JSON.parse(localStorage.getItem(this.key())||'null')}catch{}}
+  this.apply(d);$('#saveT').textContent=this.fileId?'Saved in your Google Drive':''},
+ dirty(){try{localStorage.setItem(this.key(),JSON.stringify(this.data()))}catch{}
+  $('#saveT').textContent='Saving…';clearTimeout(this.timer);this.timer=setTimeout(()=>this.push(),1500)},
+ data(){return {v:1,items:S.items,cfg:S.cfg,history:S.history.slice(-500)}},
+ async push(){if(!S.user)return;if(this.busy){await this.busy}
+  this.busy=(async()=>{const body=JSON.stringify(this.data());
+   try{if(this.fileId){await gfetch(`https://www.googleapis.com/upload/drive/v3/files/${this.fileId}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/json'},body})}
+    else{const b='kcb'+Date.now();const meta=JSON.stringify({name:FILE,parents:['appDataFolder'],mimeType:'application/json'});
+     const r=await (await gfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body:`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`})).json();this.fileId=r.id}
+    $('#saveT').textContent='Saved in your Google Drive'}
+   catch(e){$('#saveT').textContent='Not saved to Drive yet (kept on this computer): '+e.message}})();
+  await this.busy;this.busy=null},
+ async flush(){if(this.timer){clearTimeout(this.timer);this.timer=null;await this.push()}}};
+window.addEventListener('beforeunload',e=>{if(Store.timer){Store.push();e.preventDefault()}});
+
+/* ---------- voice (browser speech) ---------- */
+let koVoice=null;
+function pickVoice(){const vs=speechSynthesis.getVoices();koVoice=vs.find(v=>/^ko/i.test(v.lang)&&/natural|online|google/i.test(v.name))||vs.find(v=>/^ko/i.test(v.lang))||null;
+ const el=$('#voiceInfo');if(el)el.textContent=koVoice?`Voice: ${koVoice.name}`:'No Korean voice found on this computer. On Windows: Settings → Time & language → Language → Add Korean (with speech). Microsoft Edge also has natural Korean voices built in.'}
+const TTS='speechSynthesis' in window?{
+ speak(text,o={}){return new Promise((res,rej)=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(String(text));u.lang='ko-KR';if(koVoice)u.voice=koVoice;u.rate=o.rate||1;
+  u.onend=()=>res();u.onerror=e=>(e.error==='interrupted'||e.error==='canceled')?res():rej({code:e.error});speechSynthesis.speak(u)})},
+ stop(){speechSynthesis.cancel()}}:null;
+if(TTS){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
+
+/* ---------- speech recognition (Chrome / Edge) ---------- */
+const DICT=(()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;let rec=null,fin=null,st=null;
+ return{onFinal(cb){fin=cb},onState(cb){st=cb},
+  start(){return new Promise((res,rej)=>{try{rec=new SR();rec.lang='ko-KR';rec.interimResults=false;rec.continuous=false;
+   rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal&&fin)fin({text:e.results[i][0].transcript})};
+   rec.onstart=()=>{st&&st({state:'listening'});res()};
+   rec.onerror=e=>{st&&st({state:'idle',reason:e.error});if(e.error==='not-allowed')rej({code:'not_granted'})};
+   rec.onend=()=>{st&&st({state:'idle',reason:'stopped'})};rec.start()}catch(e){rej(e)}})},
+  stop(){try{rec&&rec.stop()}catch{}return Promise.resolve()}}})();
+
+/* ---------- navigation ---------- */
+function show(v){for(const s of ['home','session','notes','sources','settings'])$('#'+s).hidden=s!==v;
+ document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));
+ if(v==='home')renderHome();if(v==='notes')renderNotes();if(v==='sources')renderSources();if(v==='settings')renderSettings()}
+$('#nav').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(S.sess)await endSession(true);show(b.dataset.v)});
+
+/* ---------- plans ---------- */
+function plan(min){
+ if(min===5)return [['review',3],['speaking',2]];
+ const m=S.cfg.mix,keys=Object.keys(MODES).filter(k=>m[k]>0),tot=keys.reduce((a,k)=>a+m[k],0)||1;
+ let out=keys.map(k=>[k,Math.max(1,Math.round(min*m[k]/tot))]);
+ const diff=min-out.reduce((a,x)=>a+x[1],0);out.sort((a,b)=>b[1]-a[1]);out[0][1]+=diff;
+ const order=Object.keys(MODES);return out.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))}
+function barHTML(p,min){return '<div class="bar">'+p.map(([k,t])=>`<i style="width:${t/min*100}%;background:${MODES[k].c}" title="${MODES[k].n} ${t} min"></i>`).join('')+'</div>'}
+
+/* ---------- items & spaced repetition ---------- */
+const list=()=>Object.values(S.items);
+const due=()=>list().filter(i=>(i.due||0)<=Date.now());
+const weakScore=i=>(i.misses||0)*2+(i.lapses||0)-(i.hits||0)+((i.due||0)<=Date.now()?1:0);
+function focus(n){return list().sort((a,b)=>weakScore(b)-weakScore(a)||(a.due||0)-(b.due||0)).slice(0,n)}
+const norm=s=>String(s||'').replace(/[\s.,!?~·…"'()\[\]-]/g,'').toLowerCase();
+function saveItem(it){S.items[it.id]=it;Store.dirty()}
+function delItem(id){delete S.items[id];Store.dirty()}
+function saveCfg(){Store.dirty()}
+function grade(it,g){const now=Date.now();it.ease=it.ease||2.5;it.interval=it.interval||0;it.reps=it.reps||0;
+ if(g===0){it.lapses=(it.lapses||0)+1;it.reps=0;it.interval=0;it.ease=Math.max(1.3,it.ease-.2);it.due=now+10*60e3}
+ else{if(g===1){it.interval=Math.max(1,it.interval*1.2);it.ease=Math.max(1.3,it.ease-.15)}
+  else if(g===2){it.interval=it.reps===0?1:it.reps===1?3:Math.round(it.interval*it.ease)}
+  else{it.interval=(it.reps===0?2:Math.round(Math.max(1,it.interval)*it.ease*1.3));it.ease+=.15}
+  it.reps++;it.due=now+it.interval*DAY}
+ saveItem(it)}
+function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
+function addItems(arr,source){let added=0;const have=new Set(list().map(i=>norm(i.ko)));
+ for(const x of arr||[]){if(!x||!x.ko)continue;const k=norm(x.ko);if(!k||have.has(k))continue;have.add(k);
+  const id=newId()+added;S.items[id]={id,type:['grammar','vocab','pronunciation','expression'].includes(x.type)?x.type:'expression',ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,300),note:String(x.note||'').slice(0,500),source:source||'',added:Date.now(),due:Date.now(),ease:2.5,interval:0,reps:0,lapses:0,misses:0,hits:0};added++}
+ if(added)Store.dirty();return added}
+
+/* ---------- AI (Gemini, through /api/ai) ---------- */
+function ctx(){return `The learner is an English-speaking student of Korean, level: ${S.cfg.level}. ${S.cfg.instr?'Learner instructions: '+S.cfg.instr:''}`}
+function parseJSON(t){t=String(t||'').replace(/^\s*```(?:json)?/i,'').replace(/```\s*$/,'').trim();
+ try{return JSON.parse(t)}catch{const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch{}}throw new Error('The AI’s answer came back garbled. Try again.')}}
+async function ask(prompt,shape){await Auth.ensure();
+ const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`The AI could not answer (${r.status})`);return parseJSON(j.text)}
+const itemLine=i=>`- [${i.type}] ${i.ko}${i.en?' = '+i.en:''}${i.note?' (teacher: '+i.note+')':''}`;
+
+/* ---------- home ---------- */
+function renderHome(){const n=list().length,d=due().length;
+ $('#lens').innerHTML=[5,15,30,60].map(m=>{const p=plan(m);return `<button class="len" data-m="${m}"><b>${m===60?'1':m}<small> ${m===60?'hour':'min'}</small></b>${barHTML(p,m)}<span class="sm mut">${p.map(([k,t])=>MODES[k].n+' '+t+'′').join(' · ')}</span></button>`}).join('');
+ $('#legend').innerHTML=Object.entries(MODES).map(([k,v])=>`<span><i style="background:${v.c}"></i>${v.n}</span>`).join('');
+ const days=new Set(S.history.map(h=>new Date(h.date).toDateString()));let streak=0;for(let t=new Date();days.has(t.toDateString());t=new Date(t-DAY))streak++;
+ $('#stats').innerHTML=[[n,'study items'],[d,'due for review'],[streak,'day streak']].map(([v,l])=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
+ const w=focus(5).filter(i=>weakScore(i)>0);
+ $('#weak').innerHTML=n?(w.length?w.map(i=>`<li><span class="ko">${esc(i.ko)}</span> <span class="mut sm">${esc(i.en)}</span></li>`).join(''):'<li class="mut">Nothing shaky yet. Do a session and this fills in.</li>'):'<li class="mut">No notes yet. Add some under <a href="#" id="goSrc">Sources</a> to get started.</li>';
+ const g=$('#goSrc');if(g)g.onclick=e=>{e.preventDefault();show('sources')}}
+$('#lens').addEventListener('click',e=>{const b=e.target.closest('.len');if(!b)return;if(!list().length){status('Add some notes first: open Sources and choose or paste them.');show('sources');return}startSession(+b.dataset.m)});
+
+/* ---------- session ---------- */
+let tick=null;
+function startSession(min){S.sess={min,plan:plan(min),i:0,start:Date.now(),log:{misses:[],hits:[]},focus:focus(min<=15?3:min<=30?5:7)};show('session');runStep()}
+function runStep(){const s=S.sess;const [k,t]=s.plan[s.i];
+ $('#steps').innerHTML=s.plan.map(([m,tt],j)=>`<span class="${j<s.i?'done':j===s.i?'on':''}">${MODES[m].n} ${tt}′</span>`).join('');
+ $('#nextBtn').textContent=s.i===s.plan.length-1?'Finish':'Next part →';
+ clearInterval(tick);const end=Date.now()+t*60e3;const tm=$('#timer');
+ const up=()=>{const r=Math.round((end-Date.now())/1000);tm.classList.toggle('up',r<=0);tm.textContent=r>0?`${Math.floor(r/60)}:${String(r%60).padStart(2,'0')}`:'Time’s up'};up();tick=setInterval(up,1000);
+ ({review:stReview,reading:stReading,writing:stWriting,speaking:stSpeaking,wrap:stWrap})[k](t)}
+$('#nextBtn').onclick=()=>{const s=S.sess;if(!s)return;TTS&&TTS.stop();if(s.i<s.plan.length-1){s.i++;runStep()}else endSession(false)};
+$('#endBtn').onclick=()=>endSession(false);
+async function endSession(silent){const s=S.sess;if(!s)return;clearInterval(tick);TTS&&TTS.stop();S.sess=null;
+ const rec={id:newId(),date:Date.now(),minutes:Math.round((Date.now()-s.start)/60e3),planned:s.min,misses:[...new Set(s.log.misses)].slice(0,40),hits:s.log.hits.length};
+ S.history.push(rec);Store.dirty();
+ if(!silent){status(`Session saved: ${rec.minutes} min. 수고했어요!`);show('home')}}
+const stage=()=>$('#stage');
+const loadingHTML=t=>`<div class="loading">${esc(t)}</div>`;
+function fail(e,retry){stage().innerHTML=`<p class="err">${esc(e.message||e)}</p><div class="row"><button id="retry">Try again</button></div>`;$('#retry').onclick=retry}
+async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supported in this browser.');return}
+ try{btn&&(btn.disabled=true);await TTS.speak(text,{rate:rate||+S.cfg.rate||.9})}catch(e){status('Could not play audio ('+(e.code||'error')+')')}finally{btn&&(btn.disabled=false)}}
+
+/* review */
+function stReview(){const q=due().sort((a,b)=>(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;
+ const card=()=>{const it=pool[idx];if(!it){stage().innerHTML=`<div class="flash"><div class="big">다 했어요!</div><p class="mut">Nothing else due. Move on when you’re ready.</p></div>`;return}
+  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div><p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p><div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
+  $('#say').onclick=e=>speak(it.ko,e.currentTarget);$('#rev').onclick=()=>{$('#back').hidden=false;$('#rev').hidden=true};
+  stage().querySelector('.grades').onclick=e=>{const b=e.target.closest('button');if(!b)return;const g=+b.dataset.g;(g===0?S.sess.log.misses:S.sess.log.hits).push(it.ko);grade(it,g);idx++;card()}};card()}
+
+/* reading */
+async function stReading(t){const f=S.sess.focus;stage().innerHTML=loadingHTML('Writing a passage around your notes…');
+ const len=t<=5?'3-4 sentences':t<=10?'6-8 sentences':'10-14 sentences';
+ let r;try{r=await ask(`Write an original Korean reading passage (${len}) at the learner's level that naturally uses these items from their teacher's notes:\n${f.map(itemLine).join('\n')}\nThen give a glossary of 6-10 useful words or grammar forms from the passage and ${t<=5?2:3} multiple-choice comprehension questions in English.`,'{"title":"Korean title","passage":"Korean text","translation":"English translation","glossary":[{"ko":"","en":""}],"questions":[{"q":"","options":["","","",""],"answer":0}]}')}catch(e){return fail(e,()=>stReading(t))}
+ const words=String(r.passage||'').split(/(\s+)/).map(w=>/\s/.test(w)?w:`<span class="w">${esc(w)}</span>`).join('');
+ stage().innerHTML=`<div class="row" style="justify-content:space-between"><h3 class="ko" style="font-size:24px">${esc(r.title)}</h3><button id="say">▶ Listen</button></div><p class="passage ko">${words}</p><p class="sm mut">Tap any word to hear it. Read aloud once, then check the questions.</p><details><summary>Translation</summary><p>${esc(r.translation)}</p></details><h3 style="margin-top:16px">Glossary</h3><div class="gloss">${(r.glossary||[]).map(g=>`<div><span class="ko">${esc(g.ko)}</span> <span class="mut">${esc(g.en)}</span></div>`).join('')}</div><div id="qs">${(r.questions||[]).map((q,i)=>`<div class="q" data-a="${+q.answer||0}"><b>${i+1}. ${esc(q.q)}</b>${(q.options||[]).map((o,j)=>`<button data-j="${j}">${esc(o)}</button>`).join('')}</div>`).join('')}</div>`;
+ $('#say').onclick=e=>speak(r.passage,e.currentTarget);
+ stage().querySelector('.passage').onclick=e=>{const w=e.target.closest('.w');if(w)speak(w.textContent)};
+ $('#qs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const q=b.closest('.q');if(q.dataset.done)return;q.dataset.done=1;const a=+q.dataset.a;q.querySelectorAll('button')[a]?.classList.add('right');if(+b.dataset.j!==a)b.classList.add('wrong')}}
+
+/* writing */
+async function stWriting(t){const f=S.sess.focus.filter(i=>i.type!=='pronunciation');const pick=(f.length?f:S.sess.focus).slice(0,t>=15?3:2);
+ stage().innerHTML=loadingHTML('Making a writing prompt…');
+ let p;try{p=await ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}catch(e){return fail(e,()=>stWriting(t))}
+ stage().innerHTML=`<p class="mut sm">Use: ${pick.map(i=>`<span class="pill ko">${esc(i.ko)}</span>`).join(' ')}</p><h3>${esc(p.prompt_en)}</h3><p class="ko">${esc(p.prompt_ko)}</p><details><summary>Hints</summary><ul>${(p.hints||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul></details><textarea id="wBox" class="ko" style="margin-top:12px;min-height:160px;font-size:18px" placeholder="한국어로 써 보세요…"></textarea><div class="row" style="margin-top:8px"><button class="p" id="check">Check my writing</button>${DICT?'<button id="mic">🎙 Dictate</button>':''}</div><div id="fb"></div>`;
+ wireMic('#mic','#wBox');
+ $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking…');
+  let c;try{c=await ask(`The learner wrote this in response to "${p.prompt_en}":\n"""${txt}"""\nThey were practising:\n${pick.map(itemLine).join('\n')}\nCorrect it like a kind but precise Korean teacher. List each real mistake (grammar, spelling, spacing, particles, word choice, unnatural phrasing). For each target item say whether it was used correctly. If a mistake shows a new weak point not in the list, add it to new_items.`,'{"corrected":"full corrected Korean text","overall":"1-2 sentences of English feedback","score":3,"mistakes":[{"original":"","fix":"","why":"English explanation"}],"targets":[{"ko":"item as given","used_correctly":true}],"new_items":[{"type":"grammar|vocab|pronunciation|expression","ko":"","en":"","note":""}]}')}catch(e){$('#fb').innerHTML=`<p class="err">${esc(e.message)}</p>`;$('#check').disabled=false;return}
+  for(const tg of c.targets||[]){const it=pick.find(i=>norm(i.ko)===norm(tg.ko));if(!it)continue;if(tg.used_correctly){it.hits=(it.hits||0)+1;S.sess.log.hits.push(it.ko)}else{it.misses=(it.misses||0)+1;it.due=Date.now();S.sess.log.misses.push(it.ko)}saveItem(it)}
+  $('#fb').innerHTML=`<h3 style="margin-top:18px">Feedback · ${'★'.repeat(Math.max(1,Math.min(5,+c.score||3)))}</h3><p>${esc(c.overall)}</p><div class="sent"><div class="ko" style="font-size:19px">${esc(c.corrected)}</div><button id="sayC" style="margin-top:8px">▶ Listen</button></div>${(c.mistakes||[]).map(m=>`<div class="mist"><s class="ko">${esc(m.original)}</s> → <b class="ko">${esc(m.fix)}</b><div class="sm">${esc(m.why)}</div></div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}${(c.new_items||[]).length?`<p class="sm">New weak spots found: ${c.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span>`).join(' ')} <button id="addNew">Add to my notes</button></p>`:''}<div class="row"><button id="again">Try another</button></div>`;
+  $('#sayC').onclick=e=>speak(c.corrected,e.currentTarget);
+  const an=$('#addNew');if(an)an.onclick=()=>{an.disabled=true;an.textContent=`Added ${addItems(c.new_items,'writing correction')}`};
+  $('#again').onclick=()=>stWriting(t)}}
+function wireMic(btnSel,boxSel){const b=$(btnSel);if(!b||!DICT)return;let on=false;
+ DICT.onFinal(({text})=>{const box=$(boxSel);if(box)box.value+=(box.value?' ':'')+text});
+ DICT.onState(({state})=>{on=state==='listening';const bb=$(btnSel);if(bb)bb.textContent=on?'■ Stop':'🎙 Dictate'});
+ b.onclick=()=>{if(on){DICT.stop();return}DICT.start().catch(e=>status(e.code==='not_granted'?'Microphone not allowed. Typing still works.':'Dictation could not start.'))}}
+
+/* speaking */
+async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage().innerHTML=loadingHTML('Preparing sentences to shadow…');
+ let r;try{r=await ask(`Write ${n} natural spoken Korean sentences at the learner's level for shadowing practice. Prioritise the pronunciation points, then the grammar and vocab, from these teacher notes:\n${f.map(itemLine).join('\n')}\nFor each, give the English meaning and a short pronunciation tip (sound changes like 연음, 비음화, 경음화, 받침) written in English with Korean examples.`,'{"sentences":[{"ko":"","en":"","tip":""}]}')}catch(e){return fail(e,()=>stSpeaking(t))}
+ const ss=r.sentences||[];
+ stage().innerHTML=`<p class="mut sm">Listen, repeat out loud 2–3 times, then ${DICT?'record yourself and compare':'rate yourself'}.${DICT?'':' (Speech checking needs Chrome or Edge.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="ko">${esc(s.ko)}</div><div class="mut sm">${esc(s.en)}</div><div class="sm" style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button data-a="rec">🎙 Say it</button>':''}<button data-a="good">Nailed it</button><button data-a="bad">Struggled</button></div><div class="out sm"></div></div>`).join('')}`;
+ let recBox=null;
+ if(DICT){DICT.onFinal(({text})=>{if(!recBox)return;const tgt=ss[+recBox.dataset.i].ko;const sim=similarity(norm(text),norm(tgt));recBox.querySelector('.out').innerHTML=`You said: <span class="ko">${esc(text)}</span> · match <b style="color:${sim>=.85?'var(--ok)':'var(--red)'}">${Math.round(sim*100)}%</b>`;if(sim<.7)S.sess.log.misses.push(tgt)});
+  DICT.onState(({state})=>{if(state!=='listening'&&recBox){recBox.querySelector('[data-a=rec]').textContent='🎙 Say it';recBox=null}})}
+ stage().onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;const box=b.closest('.sent');const s=ss[+box.dataset.i];const a=b.dataset.a;
+  if(a==='play')speak(s.ko,b);else if(a==='slow')speak(s.ko,b,.65);
+  else if(a==='rec'){if(recBox===box){DICT.stop();return}recBox=box;b.textContent='■ Stop';DICT.start().catch(()=>{recBox=null;b.textContent='🎙 Say it';status('Speech checking could not start. Use the self-rating buttons instead.')})}
+  else{box.querySelector('.out').textContent=a==='good'?'✓ Noted':'Noted. This will come back.';(a==='bad'?S.sess.log.misses:S.sess.log.hits).push(s.ko);
+   for(const it of f){const stem=String(it.ko).replace(/^[-~]/,'').slice(0,3);if(stem&&s.ko.includes(stem)){if(a==='bad'){it.misses=(it.misses||0)+1;it.due=Date.now()}else it.hits=(it.hits||0)+1;saveItem(it)}}}}}
+function similarity(a,b){if(!a&&!b)return 1;const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return 1-p[n]/Math.max(m,n)}
+
+/* wrap-up */
+async function stWrap(){const s=S.sess;const miss=[...new Set(s.log.misses)];const f=s.focus.slice(0,4);stage().innerHTML=loadingHTML('Pulling together explanations and resources…');
+ let r;try{r=await ask(`Give a short, clear explanation for each of these study items, with 2 example sentences each, and a good English web-search phrase to find more lessons on it:\n${f.map(itemLine).join('\n')}${miss.length?`\nThings the learner got wrong this session: ${miss.join(' / ')}`:''}\nAlso write a 3-5 line note the learner can show their teacher about what still feels hard.`,'{"items":[{"ko":"","explain":"","examples":[{"ko":"","en":""}],"search":""}],"teacher_note":""}')}catch(e){return fail(e,()=>stWrap())}
+ const links=it=>{const q=encodeURIComponent(it.ko),sq=encodeURIComponent(it.search||('Korean grammar '+it.ko));return `<a href="https://korean.dict.naver.com/koendict/#/search?query=${q}" target="_blank" rel="noopener">Naver dictionary</a><a href="https://www.youtube.com/results?search_query=${sq}" target="_blank" rel="noopener">YouTube lessons</a><a href="https://www.google.com/search?q=${sq}" target="_blank" rel="noopener">Web search</a>`};
+ stage().innerHTML=`<h3>Today’s focus, explained</h3>${(r.items||[]).map(it=>`<div class="res"><b class="ko" style="font-size:19px">${esc(it.ko)}</b><p style="margin:4px 0">${esc(it.explain)}</p>${(it.examples||[]).map(x=>`<div><span class="ko">${esc(x.ko)}</span> <span class="mut sm">${esc(x.en)}</span></div>`).join('')}<div style="margin-top:6px">${links(it)}</div></div>`).join('')}<h3 style="margin-top:18px">Note for your teacher</h3><div class="sent" style="white-space:pre-wrap">${esc(r.teacher_note)}</div><button id="copyT">Copy note</button>`;
+ $('#copyT').onclick=async e=>{try{await navigator.clipboard.writeText(r.teacher_note);e.target.textContent='Copied'}catch{e.target.textContent='Select and copy the text above'}}}
+
+/* ---------- notes table ---------- */
+function renderNotes(){const ty=$('#nFilter').value,q=$('#nSearch').value.trim().toLowerCase();
+ const rows=list().filter(i=>(!ty||i.type===ty)&&(!q||(i.ko+i.en+i.note).toLowerCase().includes(q))).sort((a,b)=>(b.added||0)-(a.added||0));
+ const dueTxt=i=>{const d=Math.ceil(((i.due||0)-Date.now())/DAY);return d<=0?'<b style="color:var(--red)">now</b>':d===1?'tomorrow':`in ${d} days`};
+ $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td class="ko" style="font-size:18px">${esc(i.ko)}</td><td>${esc(i.en)}</td><td class="sm">${esc(i.note)}</td><td><span class="pill">${esc(i.type)}</span></td><td class="sm">${dueTxt(i)}</td><td class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
+$('#nFilter').onchange=renderNotes;$('#nSearch').oninput=renderNotes;
+let editing=null;
+$('#addBtn').onclick=()=>{editing=null;$('#fKo').value=$('#fEn').value=$('#fNote').value='';$('#addForm').hidden=false;$('#fKo').focus()};
+$('#fCancel').onclick=()=>{$('#addForm').hidden=true};
+$('#fSave').onclick=()=>{const ko=$('#fKo').value.trim();if(!ko)return;
+ if(editing){const it=S.items[editing];Object.assign(it,{type:$('#fType').value,ko,en:$('#fEn').value.trim(),note:$('#fNote').value.trim()});saveItem(it)}
+ else addItems([{type:$('#fType').value,ko,en:$('#fEn').value.trim(),note:$('#fNote').value.trim()}],'manual');
+ $('#addForm').hidden=true;renderNotes()};
+$('#nTable').onclick=e=>{const b=e.target.closest('button');if(!b)return;const id=b.closest('tr').dataset.id;const it=S.items[id];
+ if(b.dataset.a==='del'){if(b.dataset.sure){delItem(id);renderNotes()}else{b.dataset.sure=1;b.textContent='Sure?'}}
+ else{editing=id;$('#fType').value=it.type;$('#fKo').value=it.ko;$('#fEn').value=it.en||'';$('#fNote').value=it.note||'';$('#addForm').hidden=false;$('#fKo').focus()}};
+
+/* ---------- sources: Google Picker + Drive export ---------- */
+function renderSources(){const L=S.cfg.sources||[];
+ $('#linked').innerHTML=L.length?L.map((s,i)=>`<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>${s.mimeType===SHEET?'📊':'📄'} ${esc(s.title)} <span class="mut sm">${s.lastSync?'synced '+new Date(s.lastSync).toLocaleDateString():'not synced yet'}</span></span><button data-i="${i}">Remove</button></div>`).join(''):'<p class="mut sm">No files linked yet.</p>';
+ $('#autoSync').checked=!!S.cfg.autoSync}
+$('#linked').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.cfg.sources.splice(+b.dataset.i,1);saveCfg();renderSources()};
+$('#autoSync').onchange=e=>{S.cfg.autoSync=e.target.checked;saveCfg()};
+let pickerReady=null;
+function loadPicker(){return pickerReady||(pickerReady=new Promise((res,rej)=>{if(!window.gapi)return rej(new Error('Google Picker didn’t load. Check your connection and reload.'));gapi.load('picker',{callback:res,onerror:()=>rej(new Error('Google Picker failed to load.'))})}))}
+$('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
+ const view=new google.picker.DocsView(google.picker.ViewId.DOCS).setMimeTypes(DOC+','+SHEET).setIncludeFolders(true).setMode(google.picker.DocsViewMode.LIST);
+ new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(Auth.token).setDeveloperKey(CFG.GOOGLE_API_KEY).setAppId(CFG.GOOGLE_APP_ID).setTitle('Choose your Korean notes').setCallback(d=>{
+  if(d[google.picker.Response.ACTION]!==google.picker.Action.PICKED)return;
+  let n=0;for(const f of d[google.picker.Response.DOCUMENTS]||[]){const id=f[google.picker.Document.ID];if(S.cfg.sources.some(s=>s.id===id))continue;S.cfg.sources.push({id,title:String(f[google.picker.Document.NAME]||'Untitled'),mimeType:f[google.picker.Document.MIME_TYPE],lastSync:0,hash:''});n++}
+  saveCfg();renderSources();$('#syncMsg').textContent=n?`Linked ${n} file${n===1?'':'s'}. Press Sync now to pull in your notes.`:'Those files were already linked.'}).build().setVisible(true)}
+ catch(e){$('#syncMsg').textContent=e.message}};
+const hash=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return String(h)};
+async function readFile(s){const mt=s.mimeType===SHEET?'text/csv':'text/plain';return (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}/export?mimeType=${encodeURIComponent(mt)}`)).text()}
+async function extract(text,source){const have=list().map(i=>i.ko).slice(0,300).join(' | ');
+ const r=await ask(`These are a Korean teacher's lesson notes for the learner (they may mix Korean and English, and may include corrections like wrong → right). Pull out every concrete thing the learner should study or fix: grammar points, vocabulary, pronunciation issues, set expressions, and corrected mistakes. Keep each item small and specific. Use the teacher's wording for the note where possible. Skip anything already in this list: ${have||'(none)'}\n\nNOTES:\n"""${text.slice(0,40000)}"""`,'{"items":[{"type":"grammar|vocab|pronunciation|expression","ko":"Korean form or phrase","en":"meaning in English","note":"what to fix or remember"}]}');
+ return addItems(r.items,source)}
+async function syncAll(auto){const msg=$('#syncMsg');const L=S.cfg.sources||[];if(!L.length){msg.textContent='Choose a Doc or Sheet first.';return}
+ $('#syncBtn').disabled=true;let total=0,changed=0;
+ for(const s of L){msg.textContent=`Reading ${s.title}…`;if(auto)status(`Syncing ${s.title}…`);
+  try{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title);s.hash=h}s.lastSync=Date.now()}
+  catch(e){msg.textContent=`${s.title}: ${e.message}`;if(auto)status(`Sync stopped at ${s.title}: ${e.message}`);$('#syncBtn').disabled=false;saveCfg();return}}
+ S.cfg.lastSync=Date.now();saveCfg();$('#syncBtn').disabled=false;
+ const t=changed?`Synced: ${total} new item${total===1?'':'s'} added.`:'Synced: no changes in your files.';msg.textContent=t;status(t);renderSources();if(!$('#home').hidden)renderHome()}
+$('#syncBtn').onclick=()=>syncAll(false);
+$('#pasteBtn').onclick=async()=>{const t=$('#pasteBox').value.trim();if(!t)return;$('#pasteBtn').disabled=true;$('#pasteMsg').textContent='Reading your notes…';
+ try{const n=await extract(t,'pasted');$('#pasteMsg').textContent=`Added ${n} new item${n===1?'':'s'}.`;$('#pasteBox').value=''}catch(e){$('#pasteMsg').textContent=e.message}$('#pasteBtn').disabled=false};
+
+/* ---------- settings ---------- */
+function renderSettings(){const c=S.cfg;$('#sLevel').value=c.level;$('#sInstr').value=c.instr||'';$('#sRate').value=c.rate;$('#sRateV').textContent=c.rate+'×';if(TTS)pickVoice();else $('#voiceInfo').textContent='This browser can’t speak text aloud.';
+ $('#mix').innerHTML=Object.entries(MODES).map(([k,v])=>`<label style="display:grid;grid-template-columns:7em minmax(0,1fr) 3em;gap:10px;align-items:center;margin:8px 0"><span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${v.c};margin-right:6px"></i>${v.n}</span><input type="range" min="0" max="50" step="5" data-k="${k}" value="${c.mix[k]??0}"><span class="sm mut">${c.mix[k]??0}</span></label>`).join('')+`<div id="mixPrev" style="margin-top:12px"></div>`;
+ mixPrev()}
+function mixPrev(){const p=plan(30);$('#mixPrev').innerHTML=`<p class="sm mut" style="margin:0 0 6px">A 30-minute session would be: ${p.map(([k,t])=>MODES[k].n+' '+t+'′').join(' · ')}</p>`+barHTML(p,30)}
+$('#mix').oninput=e=>{const r=e.target;if(!r.dataset.k)return;S.cfg.mix[r.dataset.k]=+r.value;r.nextElementSibling.textContent=r.value;mixPrev()};
+$('#sRate').oninput=e=>{$('#sRateV').textContent=e.target.value+'×'};
+$('#sSave').onclick=()=>{Object.assign(S.cfg,{level:$('#sLevel').value,instr:$('#sInstr').value.trim().slice(0,1000),rate:+$('#sRate').value});saveCfg();$('#sMsg').textContent='Saved.'};
+
+/* ---------- start ---------- */
+const configured=CFG.GOOGLE_CLIENT_ID&&!/PASTE/.test(CFG.GOOGLE_CLIENT_ID+CFG.GOOGLE_API_KEY+CFG.GOOGLE_APP_ID);
+if(!configured){$('#cfgWarn').hidden=false;$('#signIn').disabled=true;status('Setup needed: see README.')}
+else status('Sign in to start.');
+window.onGisLoad=()=>{if(configured)Auth.init()};
+if(window.google&&google.accounts)window.onGisLoad();
+renderSignInBtn();
+}
+</script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="window.onGisLoad&&window.onGisLoad()"></script>
+<script src="https://apis.google.com/js/api.js" async defer></script>
+</body>
+</html>

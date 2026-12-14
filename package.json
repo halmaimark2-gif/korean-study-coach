@@ -1,0 +1,6 @@
+{
+  "name": "korean-study-coach",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" }
+}
