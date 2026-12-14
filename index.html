@@ -374,9 +374,13 @@ function addItems(arr,source,meta={}){let added=0;const have=new Set(list().map(
 function ctx(){return `The learner is an English-speaking student of Korean, level: ${S.cfg.level}. ${S.cfg.instr?'Learner instructions: '+S.cfg.instr:''}`}
 function parseJSON(t){t=String(t||'').replace(/^\s*```(?:json)?/i,'').replace(/```\s*$/,'').trim();
  try{return JSON.parse(t)}catch{const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch{}}throw new Error('The AI’s answer came back garbled. Try again.')}}
-async function ask(prompt,shape,o={}){await Auth.ensure();
- const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({temperature:o.temp,prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
- const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`The AI could not answer (${r.status})`);return parseJSON(j.text)}
+async function ask(prompt,shape,o={},tries=2){await Auth.ensure();
+ let r,j;
+ try{r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({temperature:o.temp,prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
+  j=await r.json().catch(()=>({}))}catch{r={ok:false,status:503};j={}}
+ const retry=e=>{if(tries>1){o.onRetry&&o.onRetry();return new Promise(ok=>setTimeout(ok,1500)).then(()=>ask(prompt,shape,o,tries-1))}throw e};
+ if(!r.ok){const e=new Error(r.status===504||!j.error?'The AI took too long or was busy. Please press Try again.':j.error);if([500,502,503,504].includes(r.status))return retry(e);throw e}
+ try{return parseJSON(j.text)}catch(e){return retry(e)}}
 const itemLine=i=>`- [${i.type}] ${i.ko}${i.en?' = '+i.en:''}${i.note?' (teacher: '+i.note+')':''}${i.wrong?' (learner previously wrote: '+i.wrong+')':''}${i.example?' e.g. '+i.example:''}`;
 
 /* ---------- home ---------- */
@@ -434,9 +438,10 @@ async function stWriting(t){const f=S.sess.focus.filter(i=>i.type!=='pronunciati
  let p;try{p=await ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday${lessonVocab(15)?`, and connected to topics from recent lessons (${lessonVocab(15)})`:''}. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}catch(e){return fail(e,()=>stWriting(t))}
  stage().innerHTML=`<p class="mut sm">Use: ${pick.map(i=>`<span class="pill ko">${esc(i.ko)}</span>`).join(' ')}</p><h3>${esc(p.prompt_en)}</h3><p class="ko">${esc(p.prompt_ko)}</p><details><summary>Hints</summary><ul>${(p.hints||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul></details><textarea id="wBox" class="ko" style="margin-top:12px;min-height:160px;font-size:18px" placeholder="한국어로 써 보세요…"></textarea><div class="row" style="margin-top:8px"><button class="p" id="check">Check my writing</button>${DICT?'<button id="mic">🎙 Dictate</button>':''}</div><div id="fb"></div>`;
  wireMic('#mic','#wBox');
- $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking your writing carefully… (about 20 seconds)');
-  const related=list().sort((a,b)=>weakScore(b)-weakScore(a)).slice(0,40);
+ $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking your writing… (usually 10–20 seconds)');
+
   const SHAPE='{"overall":"2-3 sentences of honest, specific English feedback","score":3,"did_well":["specific things done well"],"sentences":[{"original":"learner sentence","corrected":"minimal correction (same meaning, fix only errors)","natural":"how a Korean would naturally say it","ok":true}],"mistakes":[{"original":"the wrong part","fix":"corrected part","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other","why":"clear English explanation of the rule, with a short example","teacher_note":"the matching teacher note text if this mistake relates to one, else empty"}],"targets":[{"ko":"target item as given","used_correctly":true,"comment":""}],"new_items":[{"type":"grammar|vocab|pronunciation|expression","ko":"","en":"","note":"","wrong":""}]}';
+  const related=list().sort((a,b)=>weakScore(b)-weakScore(a)).slice(0,25);
   const brief=`Task the learner was given: "${p.prompt_en}"
 Target items they were asked to use:
 ${pick.map(itemLine).join('\n')}
@@ -447,15 +452,12 @@ LEARNER'S WRITING:
 """${txt}"""`;
   let c;try{c=await ask(`You are an expert, kind Korean teacher. ${brief}
 
-Go sentence by sentence. For each sentence give a minimal correction and a natural version. List EVERY real error (particles, conjugation, spelling, spacing/띄어쓰기, word choice, tense, speech level, word order). Do NOT mark correct Korean as wrong, and do not change the learner's meaning. Explain each rule clearly in English with a tiny example. Where a mistake matches something the teacher already taught, quote that teacher note in "teacher_note". Say whether each target item was used correctly. Add genuinely new weak points to new_items.`,SHAPE,{temp:0.2});
-   try{const v=await ask(`Double-check this Korean writing feedback for accuracy. ${brief}
+Go sentence by sentence. For each sentence give a minimal correction and a natural version. List EVERY real error (particles, conjugation, spelling, spacing/띄어쓰기, word choice, tense, speech level, word order). Do NOT mark correct Korean as wrong, and do not change the learner's meaning. Explain each rule clearly in English with a tiny example. Where a mistake matches something the teacher already taught, quote that teacher note in "teacher_note". Say whether each target item was used correctly. Add genuinely new weak points to new_items. Before answering, re-check your own corrections: never flag correct Korean as wrong, and make sure every correction and explanation is itself correct and natural.`,SHAPE,{temp:0.2,onRetry:()=>$('#fb').innerHTML=loadingHTML('That took too long, trying again…')});}
 
-DRAFT FEEDBACK:
-${JSON.stringify(c)}
 
-Remove any "mistake" where the learner's Korean was actually correct. Fix any correction or explanation that is itself wrong or unnatural. Add any real error that was missed. Keep everything else. Return the full corrected feedback.`,SHAPE,{temp:0.1});if(v&&(v.sentences||v.mistakes))c=v}catch{}}
   catch(e){$('#fb').innerHTML=`<p class="err">${esc(e.message)}</p>`;$('#check').disabled=false;return}
   for(const tg of c.targets||[]){const it=pick.find(i=>norm(i.ko)===norm(tg.ko));if(!it)continue;if(tg.used_correctly){it.hits=(it.hits||0)+1;S.sess.log.hits.push(it.ko)}else{it.misses=(it.misses||0)+1;it.due=Date.now();S.sess.log.misses.push(it.ko)}saveItem(it)}
+  const draw=(c,note)=>{
   const corrected=(c.sentences||[]).map(s=>s.corrected).join(' ');
   $('#fb').innerHTML=`<h3 style="margin-top:18px">Feedback · ${'★'.repeat(Math.max(1,Math.min(5,+c.score||3)))}</h3><p>${esc(c.overall)}</p>
    ${(c.did_well||[]).length?`<p class="sm"><b>What you did well:</b> ${(c.did_well).map(esc).join(' · ')}</p>`:''}
@@ -463,10 +465,18 @@ Remove any "mistake" where the learner's Korean was actually correct. Fix any co
    ${corrected?`<button id="sayC">▶ Listen to the corrected version</button>`:''}
    <h3 style="margin-top:14px">Mistakes explained</h3>${(c.mistakes||[]).map(m=>`<div class="mist"><span class="pill">${esc(m.category||'')}</span> <s class="ko">${esc(m.original)}</s> → <b class="ko">${esc(m.fix)}</b><div class="sm" style="margin-top:4px">${esc(m.why)}</div>${m.teacher_note?`<div class="sm mut" style="margin-top:4px">📒 Your teacher noted: ${esc(m.teacher_note)}</div>`:''}</div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
    ${(c.targets||[]).length?`<p class="sm">${c.targets.map(tg=>`${tg.used_correctly?'✅':'❌'} <span class="ko">${esc(tg.ko)}</span>${tg.comment?' – '+esc(tg.comment):''}`).join('<br>')}</p>`:''}
-   ${(c.new_items||[]).length?`<p class="sm">New weak spots found: ${c.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span>`).join(' ')} <button id="addNew">Add to my notes</button></p>`:''}<div class="row"><button id="again">Try another</button></div>`;
+   ${(c.new_items||[]).length?`<p class="sm">New weak spots found: ${c.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span>`).join(' ')} <button id="addNew">Add to my notes</button></p>`:''}<p class="sm mut" id="chk">${note||''}</p><div class="row"><button id="again">Try another</button></div>`;
   const sc=$('#sayC');if(sc)sc.onclick=e=>speak(corrected,e.currentTarget);
   const an=$('#addNew');if(an)an.onclick=()=>{an.disabled=true;an.textContent=`Added ${addItems(c.new_items,'writing correction')}`};
-  $('#again').onclick=()=>stWriting(t)}}
+  $('#again').onclick=()=>stWriting(t)};
+  draw(c,'🔎 Double-checking the corrections in the background…');
+  ask(`Double-check this Korean writing feedback for accuracy. ${brief}
+
+DRAFT FEEDBACK:
+${JSON.stringify(c)}
+
+Remove any "mistake" where the learner's Korean was actually correct. Fix any correction or explanation that is itself wrong or unnatural. Add any real error that was missed. Keep everything else. Return the full corrected feedback.`,SHAPE,{temp:0.1},1).then(v=>{if(!$('#chk')||!v||!(v.sentences||v.mistakes))return;const same=JSON.stringify(v.sentences)===JSON.stringify(c.sentences)&&JSON.stringify(v.mistakes)===JSON.stringify(c.mistakes);if(!same){v.targets=c.targets;c=v;draw(c,'✅ Double-checked and updated.')}else $('#chk').textContent='✅ Double-checked.'}).catch(()=>{const e=$('#chk');if(e)e.textContent=''});
+ }}
 function wireMic(btnSel,boxSel){const b=$(btnSel);if(!b||!DICT)return;let on=false;
  DICT.onFinal(({text})=>{const box=$(boxSel);if(box)box.value+=(box.value?' ':'')+text});
  DICT.onState(({state})=>{on=state==='listening';const bb=$(btnSel);if(bb)bb.textContent=on?'■ Stop':'🎙 Dictate'});
