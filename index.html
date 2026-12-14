@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0047a0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="공부">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Korean study coach</title>
 <meta name="description" content="Turn your Korean teacher's notes into timed study sessions: review, reading, writing and speaking.">
 <link rel="manifest" href="/manifest.json">
@@ -415,6 +421,7 @@ let tick=null;
 function startSession(min){S.sess={min,plan:plan(min),i:0,start:Date.now(),log:{misses:[],hits:[]},focus:focus(min<=15?3:min<=30?5:7)};show('session');runStep()}
 function runStep(){const s=S.sess;const [k,t]=s.plan[s.i];
  $('#steps').innerHTML=s.plan.map(([m,tt],j)=>`<span class="${j<s.i?'done':j===s.i?'on':''}">${MODES[m].n} ${tt}′</span>`).join('');
+ {const on=$('#steps .on'),bx=$('#steps');if(on&&bx)bx.scrollLeft=on.offsetLeft-bx.offsetLeft-8}
  $('#nextBtn').textContent=s.i===s.plan.length-1?'Finish':'Next part →';
  clearInterval(tick);const end=Date.now()+t*60e3;const tm=$('#timer');
  const up=()=>{const r=Math.round((end-Date.now())/1000);tm.classList.toggle('up',r<=0);tm.textContent=r>0?`${Math.floor(r/60)}:${String(r%60).padStart(2,'0')}`:'Time’s up'};up();tick=setInterval(up,1000);
@@ -553,7 +560,7 @@ async function stWrap(){const s=S.sess;const miss=[...new Set(s.log.misses)];con
 function renderNotes(){const ty=$('#nFilter').value,q=$('#nSearch').value.trim().toLowerCase();
  const rows=list().filter(i=>(!ty||i.type===ty)&&(!q||(i.ko+i.en+i.note).toLowerCase().includes(q))).sort((a,b)=>(b.added||0)-(a.added||0));
  const dueTxt=i=>{const d=Math.ceil(((i.due||0)-Date.now())/DAY);return d<=0?'<b style="color:var(--red)">now</b>':d===1?'tomorrow':`in ${d} days`};
- $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td class="ko" style="font-size:18px">${esc(i.ko)}</td><td>${esc(i.en)}</td><td class="sm">${esc(i.note)}${i.wrong?`<div><s class="ko">${esc(i.wrong)}</s> → <span class="ko">${esc(i.ko)}</span></div>`:''}${i.quote?`<div class="mut">“${esc(i.quote)}”</div>`:''}${(i.examples||[]).map(x=>`<div class="ko" style="font-size:15px">• ${esc(x.ko)} <span class="mut sm">${esc(x.en)}</span></div>`).join('')}</td><td><span class="pill">${esc(i.type)}</span>${i.focus?' <span class="pill" style="border-color:var(--red);color:var(--red)">focus</span>':''}</td><td class="sm">${dueTxt(i)}</td><td class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
+ $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td data-l="Korean" class="ko" style="font-size:18px">${esc(i.ko)}</td><td data-l="Meaning">${esc(i.en)}</td><td data-l="Teacher’s note" class="sm">${esc(i.note)}${i.wrong?`<div><s class="ko">${esc(i.wrong)}</s> → <span class="ko">${esc(i.ko)}</span></div>`:''}${i.quote?`<div class="mut">“${esc(i.quote)}”</div>`:''}${(i.examples||[]).map(x=>`<div class="ko" style="font-size:15px">• ${esc(x.ko)} <span class="mut sm">${esc(x.en)}</span></div>`).join('')}</td><td data-l="Type"><span class="pill">${esc(i.type)}</span>${i.focus?' <span class="pill" style="border-color:var(--red);color:var(--red)">focus</span>':''}</td><td data-l="Next review" class="sm">${dueTxt(i)}</td><td data-l="Right / wrong" class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td data-l=""><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
 $('#nFilter').onchange=renderNotes;$('#nSearch').oninput=renderNotes;
 let editing=null;
 $('#addBtn').onclick=()=>{editing=null;$('#fKo').value=$('#fEn').value=$('#fNote').value='';$('#addForm').hidden=false;$('#fKo').focus()};
@@ -705,6 +712,48 @@ if(configured){try{const s=JSON.parse(localStorage.getItem('kc_sess')||'null'),u
 }
 </script>
 <script src="https://accounts.google.com/gsi/client" async defer onload="window.onGisLoad&&window.onGisLoad()"></script>
+<style>
+/* ---------- phones ---------- */
+.ko .mut,.ko .sm{font-family:"Noto Sans KR",system-ui,sans-serif}
+@media (max-width:640px){
+ header .wrap{gap:8px;padding-block:calc(8px + env(safe-area-inset-top)) 8px}
+ header h1{font-size:18px}
+ #acctE{display:none}
+ #acct{gap:4px}#acct button{padding:6px 8px;font-size:14px}#acct b{width:28px;height:28px;font-size:14px}
+ nav{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--blueBg);justify-content:space-around;gap:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 12px rgba(0,0,0,.18)}
+ nav button{flex:1;white-space:nowrap;font-size:14px;padding:10px 4px;border-radius:10px}
+ body:has(#nav:not([hidden])) main{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+ #status{font-size:12px;padding:4px 0}
+ /* study session: hide tabs, keep timer on top and Next part at the bottom */
+ body:has(#session:not([hidden])) nav{display:none}
+ body:has(#session:not([hidden])) main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+ #session .top{position:sticky;top:0;z-index:15;background:var(--bg);margin:0 -16px 10px;padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:nowrap}
+ .steps{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;flex:1}
+ .steps::-webkit-scrollbar{display:none}
+ .steps span{white-space:nowrap;padding:3px 10px;flex-shrink:0}
+ .timer{font-size:20px}
+ #endBtn{padding:6px 10px;font-size:14px;white-space:nowrap}
+ #session>.row:last-child{position:fixed;left:0;right:0;bottom:0;z-index:20;margin:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+ #nextBtn{width:100%;padding:14px}
+ #stage.card{padding:16px 14px}
+ .flash{padding:16px 4px}
+ .flash .big{font-size:clamp(34px,11vw,48px)}
+ .grades{gap:6px}.grades button{padding:12px 4px}
+ .sent{padding:10px 12px}
+ .lens{gap:10px}.len{padding:14px}
+ /* My notes: one card per item instead of a wide table */
+ #nTable thead{display:none}
+ #nTable,#nTable tbody,#nTable tr,#nTable td{display:block;width:100%}
+ #nTable tr{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:10px;background:var(--card)}
+ #nTable td{border:0!important;padding:3px 0!important}
+ #nTable td[data-l]:not([data-l=""])::before{content:attr(data-l);display:block;font-size:12px;color:var(--mut);font-weight:600}
+ #nTable td[data-l="Korean"]::before{display:none!important}
+ #nTable td[data-l="Korean"]{font-size:22px!important}
+ #nTable td[data-l="Next review"],#nTable td[data-l="Right / wrong"]{display:inline-block;width:auto;margin-right:18px}
+ #nTable td[data-l=""]{margin-top:6px}
+}
+@media (hover:none){button,select{min-height:44px}.len:hover{border-color:var(--line)}}
+</style>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 </body>
 </html>
