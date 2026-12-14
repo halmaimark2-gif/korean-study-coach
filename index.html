@@ -307,8 +307,17 @@ window.addEventListener('beforeunload',e=>{if(Store.timer){Store.push();e.preven
 let koVoice=null;
 function pickVoice(){const vs=speechSynthesis.getVoices();koVoice=vs.find(v=>/^ko/i.test(v.lang)&&/natural|online|google/i.test(v.name))||vs.find(v=>/^ko/i.test(v.lang))||null;
  const el=$('#voiceInfo');if(el)el.textContent=koVoice?`Voice: ${koVoice.name}`:'No Korean voice found on this computer. On Windows: Settings → Time & language → Language → Add Korean (with speech). Microsoft Edge also has natural Korean voices built in.'}
+// Strip grammar placeholders (V-, A-, N-, V/A-, ~) so they aren't read aloud
+function speakable(t){t=String(t||'');
+ t=t.replace(/(^|[^A-Za-z])(?:V|A|N|S|Adj|Adv|Verb|Noun|Adjective)(?:\s*\/\s*(?:V|A|N|Adj|Adv))*\s*[-~]\s*/g,'$1');
+ t=t.replace(/(^|[^A-Za-z])(?:V|A|N|S|Adj|Adv)(?=\s*[(가-힣])/g,'$1');
+ t=t.replace(/(동사|형용사|명사)\s*[-~+]\s*/g,'');
+ t=t.replace(/(^|[\s(\[])[-~]+(?=[(가-힣])/g,'$1');
+ t=t.replace(/([가-힣)])\s*\/\s*(?=[-~]?[(가-힣])/g,'$1, ').replace(/,\s*[-~]+/g,', ');
+ t=t.replace(/[()]/g,'').replace(/\s{2,}/g,' ').trim();
+ return t}
 const TTS='speechSynthesis' in window?{
- speak(text,o={}){return new Promise((res,rej)=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(String(text));u.lang='ko-KR';if(koVoice)u.voice=koVoice;u.rate=o.rate||1;
+ speak(text,o={}){return new Promise((res,rej)=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(speakable(text));u.lang='ko-KR';if(koVoice)u.voice=koVoice;u.rate=o.rate||1;
   u.onend=()=>res();u.onerror=e=>(e.error==='interrupted'||e.error==='canceled')?res():rej({code:e.error});speechSynthesis.speak(u)})},
  stop(){speechSynthesis.cancel()}}:null;
 if(TTS){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
@@ -406,7 +415,7 @@ async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supp
 function stReview(){const q=due().sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;
  const card=()=>{const it=pool[idx];if(!it){stage().innerHTML=`<div class="flash"><div class="big">다 했어요!</div><p class="mut">Nothing else due. Move on when you’re ready.</p></div>`;return}
   stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div><p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="ko" style="font-size:18px">${esc(it.example)}</p>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
-  $('#say').onclick=e=>speak(it.ko,e.currentTarget);$('#rev').onclick=()=>{$('#back').hidden=false;$('#rev').hidden=true};
+  $('#say').onclick=e=>speak(it.type==='grammar'&&it.example&&/[가-힣]/.test(it.example)?it.ko+'. '+it.example.replace(/[A-Za-z][^가-힣]*$/,''):it.ko,e.currentTarget);$('#rev').onclick=()=>{$('#back').hidden=false;$('#rev').hidden=true};
   stage().querySelector('.grades').onclick=e=>{const b=e.target.closest('button');if(!b)return;const g=+b.dataset.g;(g===0?S.sess.log.misses:S.sess.log.hits).push(it.ko);grade(it,g);idx++;card()}};card()}
 
 /* reading */
