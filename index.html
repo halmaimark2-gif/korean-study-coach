@@ -305,8 +305,19 @@ window.addEventListener('beforeunload',e=>{if(Store.timer){Store.push();e.preven
 
 /* ---------- voice (browser speech) ---------- */
 let koVoice=null;
+let koVoiceB=null;
+function pickVoiceB(vs){const ko=vs.filter(v=>/^ko/i.test(v.lang)&&v!==koVoice);if(!ko.length)return null;
+ const male=/injoon|hyunsu|gookmin|bongjin|minsu|male|남/i,isM=v=>male.test(v.name);const want=koVoice&&isM(koVoice)?v=>!isM(v):isM;
+ return ko.find(v=>want(v)&&/natural|online|google/i.test(v.name))||ko.find(want)||ko.find(v=>/natural|online|google/i.test(v.name))||ko[0]}
 function pickVoice(){const vs=speechSynthesis.getVoices();koVoice=vs.find(v=>/^ko/i.test(v.lang)&&/natural|online|google/i.test(v.name))||vs.find(v=>/^ko/i.test(v.lang))||null;
- const el=$('#voiceInfo');if(el)el.textContent=koVoice?`Voice: ${koVoice.name}`:'No Korean voice found on this computer. On Windows: Settings → Time & language → Language → Add Korean (with speech). Microsoft Edge also has natural Korean voices built in.'}
+ koVoiceB=pickVoiceB(vs);const el=$('#voiceInfo');if(el)el.textContent=koVoice?`Voice: ${koVoice.name}${koVoiceB?` · second voice for conversations: ${koVoiceB.name}`:' (conversations use a lower pitch for the second speaker)'}`:'No Korean voice found on this computer. On Windows: Settings → Time & language → Language → Add Korean (with speech). Microsoft Edge also has natural Korean voices built in.'}
+// Split "A: … B: …" / "가: … 나: …" / "민수: … 지영: …" into speaker turns
+const TURN=/(^|\n|\s\/\s|\s)((?:[A-D]|[가나다라]|Q|[가-힣]{2,4})\s*[:：])\s*/g;
+function turns(text){const t=String(text||'');const marks=[];let m;TURN.lastIndex=0;
+ while((m=TURN.exec(t))){marks.push({at:m.index+m[1].length,end:TURN.lastIndex,who:m[2].replace(/\s*[:：]$/,'')})}
+ if(marks.length<2)return null;const who=[...new Set(marks.map(x=>x.who))];if(who.length<2)return null;
+ const out=marks.map((x,i)=>({who:x.who,side:who.indexOf(x.who)%2,text:t.slice(x.end,i+1<marks.length?marks[i+1].at:t.length).replace(/\s*\/\s*$/,'').trim()})).filter(x=>x.text);
+ return out.length>=2?out:null}
 // Strip grammar placeholders (V-, A-, N-, V/A-, ~) so they aren't read aloud
 function speakable(t){t=String(t||'');
  t=t.replace(/(^|[^A-Za-z])(?:V|A|N|S|Adj|Adv|Verb|Noun|Adjective)(?:\s*\/\s*(?:V|A|N|Adj|Adv))*\s*[-~]\s*/g,'$1');
@@ -316,10 +327,15 @@ function speakable(t){t=String(t||'');
  t=t.replace(/([가-힣)])\s*\/\s*(?=[-~]?[(가-힣])/g,'$1, ').replace(/,\s*[-~]+/g,', ');
  t=t.replace(/[()]/g,'').replace(/\s{2,}/g,' ').trim();
  return t}
+let ttsRun=0;
+function say1(text,o,side){return new Promise((res,rej)=>{const u=new SpeechSynthesisUtterance(speakable(text));u.lang='ko-KR';u.rate=o.rate||1;
+ if(side&&koVoiceB){u.voice=koVoiceB}else{if(koVoice)u.voice=koVoice;if(o.dialog&&!koVoiceB)u.pitch=side?0.7:1.15}
+ u.onend=()=>res();u.onerror=e=>(e.error==='interrupted'||e.error==='canceled')?res():rej({code:e.error});speechSynthesis.speak(u)})}
 const TTS='speechSynthesis' in window?{
- speak(text,o={}){return new Promise((res,rej)=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(speakable(text));u.lang='ko-KR';if(koVoice)u.voice=koVoice;u.rate=o.rate||1;
-  u.onend=()=>res();u.onerror=e=>(e.error==='interrupted'||e.error==='canceled')?res():rej({code:e.error});speechSynthesis.speak(u)})},
- stop(){speechSynthesis.cancel()}}:null;
+ async speak(text,o={}){speechSynthesis.cancel();const run=++ttsRun;const tt=turns(text);
+  if(!tt)return say1(text,o,0);
+  for(const x of tt){if(run!==ttsRun)return;await say1(x.text,{...o,dialog:true},x.side);if(run!==ttsRun)return;await new Promise(r=>setTimeout(r,350))}},
+ stop(){ttsRun++;speechSynthesis.cancel()}}:null;
 if(TTS){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 
 /* ---------- speech recognition (Chrome / Edge) ---------- */
@@ -428,16 +444,19 @@ const needsEx=i=>i&&i.type==='grammar'&&!(i.examples&&i.examples.length);
 let exJob=null;
 function fillExamples(items){const todo=items.filter(needsEx).slice(0,12);if(!todo.length)return Promise.resolve();
  if(exJob)return exJob.then(()=>fillExamples(items));
- exJob=ask(`For each Korean grammar pattern below, write 3 short, natural, everyday example sentences that use it correctly, at the learner's level (polite 해요 style unless the pattern needs another). Keep the rest of each sentence simple so the grammar stands out${lessonVocab(15)?`, and where natural reuse words from recent lessons (${lessonVocab(15)})`:''}. Make sure every sentence is grammatical, natural Korean a native speaker would say. Give the English meaning, and in "part" copy the exact piece of the sentence where the pattern appears.
+ exJob=ask(`For each Korean grammar pattern below, write 3 short, natural, everyday example sentences that use it correctly, at the learner's level (polite 해요 style unless the pattern needs another). Keep the rest of each sentence simple so the grammar stands out${lessonVocab(15)?`, and where natural reuse words from recent lessons (${lessonVocab(15)})`:''}. Make sure every sentence is grammatical, natural Korean a native speaker would say. If a pattern is mostly used in conversation (questions, answers, suggestions, replies), make one of its examples a short two-person exchange written as "A: … B: …" on one line, with the English also as "A: … B: …". Give the English meaning, and in "part" copy the exact piece of the sentence where the pattern appears.
 ${todo.map((i,k)=>`${k+1}. ${i.ko}${i.en?' = '+i.en:''}${i.note?' (teacher: '+i.note+')':''}${i.example?' (teacher example: '+i.example+')':''}`).join('\n')}`,'{"patterns":[{"n":1,"examples":[{"ko":"","en":"","part":""}]}]}',{temp:0.2})
   .then(r=>{for(const p of r.patterns||[]){const it=todo[(+p.n||0)-1];if(!it)continue;const ex=(p.examples||[]).filter(x=>x&&/[가-힣]/.test(x.ko||'')).slice(0,3).map(x=>({ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,200),part:String(x.part||'').slice(0,60)}));if(ex.length){it.examples=ex;saveItem(it)}}})
   .catch(()=>{}).finally(()=>{exJob=null});
  return exJob}
-const exHTML=(x,showEn)=>{let ko=esc(x.ko);const pt=x.part&&esc(x.part);if(pt&&ko.includes(pt))ko=ko.replace(pt,`<b style="color:var(--blue,#5b8def)">${pt}</b>`);
- return `<div class="sent" style="display:flex;gap:10px;align-items:flex-start"><button data-ex="${esc(x.ko)}" title="Listen" style="padding:4px 10px">▶</button><div><div class="ko" style="font-size:18px">${ko}</div>${showEn?`<div class="sm mut">${esc(x.en)}</div>`:''}</div></div>`};
+const SPK=['#5b8def','#e07a5f'];
+function koHTML(text,part){const tt=turns(text);const hl=h=>{const pt=part&&esc(part);return pt&&h.includes(pt)?h.replace(pt,`<b style="color:var(--blue,#5b8def)">${pt}</b>`):h};
+ if(!tt)return hl(esc(text));
+ return tt.map(x=>`<div style="margin:2px 0"><span style="display:inline-block;min-width:1.6em;padding:0 6px;margin-right:6px;border-radius:6px;font-size:13px;font-weight:600;color:#fff;background:${SPK[x.side]}">${esc(x.who)}</span>${hl(esc(x.text))}</div>`).join('')}
+const exHTML=(x,showEn)=>{let ko=koHTML(x.ko,x.part); return `<div class="sent" style="display:flex;gap:10px;align-items:flex-start"><button data-ex="${esc(x.ko)}" title="Listen" style="padding:4px 10px">▶</button><div><div class="ko" style="font-size:18px">${ko}</div>${showEn?`<div class="sm mut">${koHTML(x.en)}</div>`:''}</div></div>`};
 function stReview(){const q=due().sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;fillExamples(pool);
  const card=()=>{const it=pool[idx];if(!it){stage().innerHTML=`<div class="flash"><div class="big">다 했어요!</div><p class="mut">Nothing else due. Move on when you’re ready.</p></div>`;return}
-  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div>${it.type==='grammar'?`<div id="exFront" style="text-align:left;margin:14px auto;max-width:560px">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Example:</p>${exHTML(it.examples[0],false)}`:'<p class="sm mut">Writing examples…</p>'}</div>`:''}<p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="sm mut" style="margin-bottom:2px">Teacher’s example:</p><p class="ko" style="font-size:18px;margin-top:0">${esc(it.example)}</p>`:''}${it.type==='grammar'?`<div id="exBack" style="text-align:left;max-width:560px;margin:10px auto">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Examples:</p>`+it.examples.map(x=>exHTML(x,true)).join(''):''}</div>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
+  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div>${it.type==='grammar'?`<div id="exFront" style="text-align:left;margin:14px auto;max-width:560px">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Example:</p>${exHTML(it.examples[0],false)}`:'<p class="sm mut">Writing examples…</p>'}</div>`:''}<p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="sm mut" style="margin-bottom:2px">Teacher’s example:</p><div class="ko" style="font-size:18px;margin-top:0">${koHTML(it.example)}</div>`:''}${it.type==='grammar'?`<div id="exBack" style="text-align:left;max-width:560px;margin:10px auto">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Examples:</p>`+it.examples.map(x=>exHTML(x,true)).join(''):''}</div>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
   const ex1=()=>(it.examples&&it.examples[0]&&it.examples[0].ko)||(it.example&&/[가-힣]/.test(it.example)?it.example.replace(/[A-Za-z][^가-힣]*$/,''):'');
   $('#say').onclick=e=>speak(it.type==='grammar'&&ex1()?it.ko+'. '+ex1():it.ko,e.currentTarget);
   stage().querySelector('.flash').addEventListener('click',e=>{const b=e.target.closest('[data-ex]');if(b)speak(b.dataset.ex,b)});
@@ -511,7 +530,7 @@ function speakingReq(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;return ask(
 async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage().innerHTML=loadingHTML('Preparing sentences to shadow…');
  let r;try{r=await take('speaking',()=>speakingReq(t))}catch(e){return fail(e,()=>stSpeaking(t))}
  const ss=r.sentences||[];
- stage().innerHTML=`<p class="mut sm">Listen, repeat out loud 2–3 times, then ${DICT?'record yourself and compare':'rate yourself'}.${DICT?'':' (Speech checking needs Chrome or Edge.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="ko">${esc(s.ko)}</div><div class="mut sm">${esc(s.en)}</div><div class="sm" style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button data-a="rec">🎙 Say it</button>':''}<button data-a="good">Nailed it</button><button data-a="bad">Struggled</button></div><div class="out sm"></div></div>`).join('')}`;
+ stage().innerHTML=`<p class="mut sm">Listen, repeat out loud 2–3 times, then ${DICT?'record yourself and compare':'rate yourself'}.${DICT?'':' (Speech checking needs Chrome or Edge.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="ko">${koHTML(s.ko)}</div><div class="mut sm">${koHTML(s.en)}</div><div class="sm" style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button data-a="rec">🎙 Say it</button>':''}<button data-a="good">Nailed it</button><button data-a="bad">Struggled</button></div><div class="out sm"></div></div>`).join('')}`;
  let recBox=null;
  if(DICT){DICT.onFinal(({text})=>{if(!recBox)return;const tgt=ss[+recBox.dataset.i].ko;const sim=similarity(norm(text),norm(tgt));recBox.querySelector('.out').innerHTML=`You said: <span class="ko">${esc(text)}</span> · match <b style="color:${sim>=.85?'var(--ok)':'var(--red)'}">${Math.round(sim*100)}%</b>`;if(sim<.7)S.sess.log.misses.push(tgt)});
   DICT.onState(({state})=>{if(state!=='listening'&&recBox){recBox.querySelector('[data-a=rec]').textContent='🎙 Say it';recBox=null}})}
