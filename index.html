@@ -180,6 +180,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <h3 style="margin-top:18px">Linked files</h3>
 <div id="linked"></div>
 <div class="row" style="margin-top:12px"><button class="p" id="syncBtn">Sync now</button><label class="row sm"><input type="checkbox" id="autoSync" style="width:auto"> Sync automatically when I sign in</label></div>
+<div class="row" style="margin-top:8px"><button id="rebuildBtn">Rebuild study items from my files</button><span class="sm mut">Re-reads every linked file with the latest, more accurate method. Items you’ve already reviewed are kept.</span></div>
 <p id="syncMsg" class="sm mut"></p>
 </div>
 <div class="card">
@@ -353,17 +354,17 @@ function grade(it,g){const now=Date.now();it.ease=it.ease||2.5;it.interval=it.in
 function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
 function addItems(arr,source){let added=0;const have=new Set(list().map(i=>norm(i.ko)));
  for(const x of arr||[]){if(!x||!x.ko)continue;const k=norm(x.ko);if(!k||have.has(k))continue;have.add(k);
-  const id=newId()+added;S.items[id]={id,type:['grammar','vocab','pronunciation','expression'].includes(x.type)?x.type:'expression',ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,300),note:String(x.note||'').slice(0,500),source:source||'',added:Date.now(),due:Date.now(),ease:2.5,interval:0,reps:0,lapses:0,misses:0,hits:0};added++}
+  const id=newId()+added;S.items[id]={id,type:['grammar','vocab','pronunciation','expression'].includes(x.type)?x.type:'expression',ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,300),note:String(x.note||'').slice(0,500),example:String(x.example||'').slice(0,300),wrong:String(x.wrong||'').slice(0,200),quote:String(x.source||x.quote||'').slice(0,300),source:source||'',added:Date.now(),due:Date.now(),ease:2.5,interval:0,reps:0,lapses:0,misses:0,hits:0};added++}
  if(added)Store.dirty();return added}
 
 /* ---------- AI (Gemini, through /api/ai) ---------- */
 function ctx(){return `The learner is an English-speaking student of Korean, level: ${S.cfg.level}. ${S.cfg.instr?'Learner instructions: '+S.cfg.instr:''}`}
 function parseJSON(t){t=String(t||'').replace(/^\s*```(?:json)?/i,'').replace(/```\s*$/,'').trim();
  try{return JSON.parse(t)}catch{const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch{}}throw new Error('The AI’s answer came back garbled. Try again.')}}
-async function ask(prompt,shape){await Auth.ensure();
- const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
+async function ask(prompt,shape,o={}){await Auth.ensure();
+ const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({temperature:o.temp,prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`The AI could not answer (${r.status})`);return parseJSON(j.text)}
-const itemLine=i=>`- [${i.type}] ${i.ko}${i.en?' = '+i.en:''}${i.note?' (teacher: '+i.note+')':''}`;
+const itemLine=i=>`- [${i.type}] ${i.ko}${i.en?' = '+i.en:''}${i.note?' (teacher: '+i.note+')':''}${i.wrong?' (learner previously wrote: '+i.wrong+')':''}${i.example?' e.g. '+i.example:''}`;
 
 /* ---------- home ---------- */
 function renderHome(){const n=list().length,d=due().length;
@@ -400,7 +401,7 @@ async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supp
 /* review */
 function stReview(){const q=due().sort((a,b)=>(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;
  const card=()=>{const it=pool[idx];if(!it){stage().innerHTML=`<div class="flash"><div class="big">다 했어요!</div><p class="mut">Nothing else due. Move on when you’re ready.</p></div>`;return}
-  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div><p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p><div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
+  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div><p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="ko" style="font-size:18px">${esc(it.example)}</p>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
   $('#say').onclick=e=>speak(it.ko,e.currentTarget);$('#rev').onclick=()=>{$('#back').hidden=false;$('#rev').hidden=true};
   stage().querySelector('.grades').onclick=e=>{const b=e.target.closest('button');if(!b)return;const g=+b.dataset.g;(g===0?S.sess.log.misses:S.sess.log.hits).push(it.ko);grade(it,g);idx++;card()}};card()}
 
@@ -420,11 +421,37 @@ async function stWriting(t){const f=S.sess.focus.filter(i=>i.type!=='pronunciati
  let p;try{p=await ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}catch(e){return fail(e,()=>stWriting(t))}
  stage().innerHTML=`<p class="mut sm">Use: ${pick.map(i=>`<span class="pill ko">${esc(i.ko)}</span>`).join(' ')}</p><h3>${esc(p.prompt_en)}</h3><p class="ko">${esc(p.prompt_ko)}</p><details><summary>Hints</summary><ul>${(p.hints||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul></details><textarea id="wBox" class="ko" style="margin-top:12px;min-height:160px;font-size:18px" placeholder="한국어로 써 보세요…"></textarea><div class="row" style="margin-top:8px"><button class="p" id="check">Check my writing</button>${DICT?'<button id="mic">🎙 Dictate</button>':''}</div><div id="fb"></div>`;
  wireMic('#mic','#wBox');
- $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking…');
-  let c;try{c=await ask(`The learner wrote this in response to "${p.prompt_en}":\n"""${txt}"""\nThey were practising:\n${pick.map(itemLine).join('\n')}\nCorrect it like a kind but precise Korean teacher. List each real mistake (grammar, spelling, spacing, particles, word choice, unnatural phrasing). For each target item say whether it was used correctly. If a mistake shows a new weak point not in the list, add it to new_items.`,'{"corrected":"full corrected Korean text","overall":"1-2 sentences of English feedback","score":3,"mistakes":[{"original":"","fix":"","why":"English explanation"}],"targets":[{"ko":"item as given","used_correctly":true}],"new_items":[{"type":"grammar|vocab|pronunciation|expression","ko":"","en":"","note":""}]}')}catch(e){$('#fb').innerHTML=`<p class="err">${esc(e.message)}</p>`;$('#check').disabled=false;return}
+ $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking your writing carefully… (about 20 seconds)');
+  const related=list().sort((a,b)=>weakScore(b)-weakScore(a)).slice(0,40);
+  const SHAPE='{"overall":"2-3 sentences of honest, specific English feedback","score":3,"did_well":["specific things done well"],"sentences":[{"original":"learner sentence","corrected":"minimal correction (same meaning, fix only errors)","natural":"how a Korean would naturally say it","ok":true}],"mistakes":[{"original":"the wrong part","fix":"corrected part","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other","why":"clear English explanation of the rule, with a short example","teacher_note":"the matching teacher note text if this mistake relates to one, else empty"}],"targets":[{"ko":"target item as given","used_correctly":true,"comment":""}],"new_items":[{"type":"grammar|vocab|pronunciation|expression","ko":"","en":"","note":"","wrong":""}]}';
+  const brief=`Task the learner was given: "${p.prompt_en}"
+Target items they were asked to use:
+${pick.map(itemLine).join('\n')}
+Things their teacher has already taught or corrected (use these to connect feedback to the teacher's notes):
+${related.map(itemLine).join('\n')}
+
+LEARNER'S WRITING:
+"""${txt}"""`;
+  let c;try{c=await ask(`You are an expert, kind Korean teacher. ${brief}
+
+Go sentence by sentence. For each sentence give a minimal correction and a natural version. List EVERY real error (particles, conjugation, spelling, spacing/띄어쓰기, word choice, tense, speech level, word order). Do NOT mark correct Korean as wrong, and do not change the learner's meaning. Explain each rule clearly in English with a tiny example. Where a mistake matches something the teacher already taught, quote that teacher note in "teacher_note". Say whether each target item was used correctly. Add genuinely new weak points to new_items.`,SHAPE,{temp:0.2});
+   try{const v=await ask(`Double-check this Korean writing feedback for accuracy. ${brief}
+
+DRAFT FEEDBACK:
+${JSON.stringify(c)}
+
+Remove any "mistake" where the learner's Korean was actually correct. Fix any correction or explanation that is itself wrong or unnatural. Add any real error that was missed. Keep everything else. Return the full corrected feedback.`,SHAPE,{temp:0.1});if(v&&(v.sentences||v.mistakes))c=v}catch{}}
+  catch(e){$('#fb').innerHTML=`<p class="err">${esc(e.message)}</p>`;$('#check').disabled=false;return}
   for(const tg of c.targets||[]){const it=pick.find(i=>norm(i.ko)===norm(tg.ko));if(!it)continue;if(tg.used_correctly){it.hits=(it.hits||0)+1;S.sess.log.hits.push(it.ko)}else{it.misses=(it.misses||0)+1;it.due=Date.now();S.sess.log.misses.push(it.ko)}saveItem(it)}
-  $('#fb').innerHTML=`<h3 style="margin-top:18px">Feedback · ${'★'.repeat(Math.max(1,Math.min(5,+c.score||3)))}</h3><p>${esc(c.overall)}</p><div class="sent"><div class="ko" style="font-size:19px">${esc(c.corrected)}</div><button id="sayC" style="margin-top:8px">▶ Listen</button></div>${(c.mistakes||[]).map(m=>`<div class="mist"><s class="ko">${esc(m.original)}</s> → <b class="ko">${esc(m.fix)}</b><div class="sm">${esc(m.why)}</div></div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}${(c.new_items||[]).length?`<p class="sm">New weak spots found: ${c.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span>`).join(' ')} <button id="addNew">Add to my notes</button></p>`:''}<div class="row"><button id="again">Try another</button></div>`;
-  $('#sayC').onclick=e=>speak(c.corrected,e.currentTarget);
+  const corrected=(c.sentences||[]).map(s=>s.corrected).join(' ');
+  $('#fb').innerHTML=`<h3 style="margin-top:18px">Feedback · ${'★'.repeat(Math.max(1,Math.min(5,+c.score||3)))}</h3><p>${esc(c.overall)}</p>
+   ${(c.did_well||[]).length?`<p class="sm"><b>What you did well:</b> ${(c.did_well).map(esc).join(' · ')}</p>`:''}
+   <h3 style="margin-top:14px">Sentence by sentence</h3>${(c.sentences||[]).map(s=>`<div class="sent"><div class="ko" style="font-size:17px">${s.ok?'✅':'✏️'} ${esc(s.original)}</div>${s.ok?'':`<div class="ko" style="font-size:17px;margin-top:4px">→ <b>${esc(s.corrected)}</b></div>`}${s.natural&&norm(s.natural)!==norm(s.corrected)?`<div class="sm mut" style="margin-top:4px">More natural: <span class="ko">${esc(s.natural)}</span></div>`:''}</div>`).join('')}
+   ${corrected?`<button id="sayC">▶ Listen to the corrected version</button>`:''}
+   <h3 style="margin-top:14px">Mistakes explained</h3>${(c.mistakes||[]).map(m=>`<div class="mist"><span class="pill">${esc(m.category||'')}</span> <s class="ko">${esc(m.original)}</s> → <b class="ko">${esc(m.fix)}</b><div class="sm" style="margin-top:4px">${esc(m.why)}</div>${m.teacher_note?`<div class="sm mut" style="margin-top:4px">📒 Your teacher noted: ${esc(m.teacher_note)}</div>`:''}</div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
+   ${(c.targets||[]).length?`<p class="sm">${c.targets.map(tg=>`${tg.used_correctly?'✅':'❌'} <span class="ko">${esc(tg.ko)}</span>${tg.comment?' – '+esc(tg.comment):''}`).join('<br>')}</p>`:''}
+   ${(c.new_items||[]).length?`<p class="sm">New weak spots found: ${c.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span>`).join(' ')} <button id="addNew">Add to my notes</button></p>`:''}<div class="row"><button id="again">Try another</button></div>`;
+  const sc=$('#sayC');if(sc)sc.onclick=e=>speak(corrected,e.currentTarget);
   const an=$('#addNew');if(an)an.onclick=()=>{an.disabled=true;an.textContent=`Added ${addItems(c.new_items,'writing correction')}`};
   $('#again').onclick=()=>stWriting(t)}}
 function wireMic(btnSel,boxSel){const b=$(btnSel);if(!b||!DICT)return;let on=false;
@@ -458,7 +485,7 @@ async function stWrap(){const s=S.sess;const miss=[...new Set(s.log.misses)];con
 function renderNotes(){const ty=$('#nFilter').value,q=$('#nSearch').value.trim().toLowerCase();
  const rows=list().filter(i=>(!ty||i.type===ty)&&(!q||(i.ko+i.en+i.note).toLowerCase().includes(q))).sort((a,b)=>(b.added||0)-(a.added||0));
  const dueTxt=i=>{const d=Math.ceil(((i.due||0)-Date.now())/DAY);return d<=0?'<b style="color:var(--red)">now</b>':d===1?'tomorrow':`in ${d} days`};
- $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td class="ko" style="font-size:18px">${esc(i.ko)}</td><td>${esc(i.en)}</td><td class="sm">${esc(i.note)}</td><td><span class="pill">${esc(i.type)}</span></td><td class="sm">${dueTxt(i)}</td><td class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
+ $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td class="ko" style="font-size:18px">${esc(i.ko)}</td><td>${esc(i.en)}</td><td class="sm">${esc(i.note)}${i.wrong?`<div><s class="ko">${esc(i.wrong)}</s> → <span class="ko">${esc(i.ko)}</span></div>`:''}${i.quote?`<div class="mut">“${esc(i.quote)}”</div>`:''}</td><td><span class="pill">${esc(i.type)}</span></td><td class="sm">${dueTxt(i)}</td><td class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
 $('#nFilter').onchange=renderNotes;$('#nSearch').oninput=renderNotes;
 let editing=null;
 $('#addBtn').onclick=()=>{editing=null;$('#fKo').value=$('#fEn').value=$('#fNote').value='';$('#addForm').hidden=false;$('#fKo').focus()};
@@ -508,9 +535,37 @@ async function readFile(s){if(!CONVERT[s.mimeType])return exportText(s.id,s.mime
  catch(e){throw new Error('Couldn’t convert this file to read it'+(/copy|download|permission/i.test(e.message)?' – the owner may have turned off copying/downloading.':': '+e.message))}
  try{return await exportText(tmp.id,target)}
  finally{gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(tmp.id)}`,{method:'DELETE'}).catch(()=>{})}}
-async function extract(text,source){const have=list().map(i=>i.ko).slice(0,300).join(' | ');
- const r=await ask(`These are a Korean teacher's lesson notes for the learner (they may mix Korean and English, and may include corrections like wrong → right). Pull out every concrete thing the learner should study or fix: grammar points, vocabulary, pronunciation issues, set expressions, and corrected mistakes. Keep each item small and specific. Use the teacher's wording for the note where possible. Skip anything already in this list: ${have||'(none)'}\n\nNOTES:\n"""${text.slice(0,40000)}"""`,'{"items":[{"type":"grammar|vocab|pronunciation|expression","ko":"Korean form or phrase","en":"meaning in English","note":"what to fix or remember"}]}');
- return addItems(r.items,source)}
+function chunks(text,size=5000){const out=[];let cur='';for(const line of String(text).split(/\n/)){if(cur.length+line.length>size&&cur){out.push(cur);cur=''}cur+=line+'\n'}if(cur.trim())out.push(cur);return out.slice(0,12)}
+const ITEM_SHAPE='{"items":[{"type":"grammar|vocab|pronunciation|expression","ko":"Korean form exactly as in the notes","en":"meaning in English","note":"what to remember or fix, using the teacher\'s explanation","example":"a Korean example sentence copied from the notes if there is one, else empty","wrong":"the learner\'s incorrect version if the notes show a correction, else empty","source":"the exact line(s) from the notes this item comes from"}]}';
+async function extract(text,source,onStep){const have=list().map(i=>i.ko).slice(0,300).join(' | ');const parts=chunks(text);let added=0;
+ for(let k=0;k<parts.length;k++){onStep&&onStep(`part ${k+1} of ${parts.length}`);
+  const draft=await ask(`You are helping a learner study from their Korean teacher's own lesson notes. The notes may mix Korean and English, list vocabulary, explain grammar, and show corrections of the learner's mistakes (e.g. "wrong → right", crossed out text, ✗/✓).
+Extract EVERY concrete thing the learner should study from the notes below: each vocabulary word or phrase, each grammar pattern, each pronunciation point, each set expression, and each corrected mistake.
+STRICT RULES:
+- Only use what is actually in these notes. Do not add anything the teacher did not write.
+- Copy Korean EXACTLY as the teacher wrote it (spelling and spacing). Never "improve" or invent Korean.
+- One item per point. Keep the teacher's explanation in "note" (translate to English if needed) and fill "source" with the exact line it came from.
+- If the notes show the learner's mistake and the correction, put the corrected form in "ko" and the mistake in "wrong".
+- Skip anything already in this list: ${have||'(none)'}
+
+NOTES (part ${k+1} of ${parts.length}):
+"""${parts[k]}"""`,ITEM_SHAPE,{temp:0.1});
+  if(!(draft.items||[]).length)continue;
+  let final=draft;
+  try{final=await ask(`Check these study items against the teacher's notes they came from. For each item:
+- Remove it if it is not clearly supported by the notes.
+- Make sure "ko" matches the notes exactly and is correct, natural standard Korean; if the notes themselves contain an obvious typo, fix it and say so in "note".
+- Make sure "en" and "note" are accurate and helpful for an English-speaking learner (add a short explanation of the rule where the note is too brief, but never contradict the teacher).
+- Add any important point from the notes that was missed.
+Return the full corrected list.
+
+NOTES:
+"""${parts[k]}"""
+
+ITEMS:
+${JSON.stringify(draft.items)}`,ITEM_SHAPE,{temp:0.1})}catch{}
+  added+=addItems((final.items||[]).length?final.items:draft.items,source)}
+ return added}
 async function transcribe(s){await Auth.ensure();
  const r=await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({fileId:s.id,level:S.cfg.level})});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`Transcription failed (${r.status})`);
@@ -522,15 +577,22 @@ async function syncAll(auto){const msg=$('#syncMsg');const L=S.cfg.sources||[];i
   try{if(isAudio(s.mimeType)){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime,size&supportsAllDrives=true`)).json();const h=m.md5Checksum||(m.modifiedTime+':'+m.size);
     if(h!==s.hash){changed++;msg.textContent=`Listening to ${s.title} and transcribing… (this can take up to a minute)`;total+=await transcribe(s);s.hash=h}}
    else if(CONVERT[s.mimeType]){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime&supportsAllDrives=true`)).json();const ck=m.md5Checksum||m.modifiedTime;
-    if(ck!==s.src){const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title);s.hash=h}s.src=ck}}
-   else{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title);s.hash=h}}
+    if(ck!==s.src){const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`);s.hash=h}s.src=ck}}
+   else{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`);s.hash=h}}
    s.lastSync=Date.now()}
   catch(e){msg.textContent=`${s.title}: ${e.message}`;if(auto)status(`Sync stopped at ${s.title}: ${e.message}`);$('#syncBtn').disabled=false;saveCfg();return}}
  S.cfg.lastSync=Date.now();saveCfg();$('#syncBtn').disabled=false;
  const t=changed?`Synced: ${total} new item${total===1?'':'s'} added.`:'Synced: no changes in your files.';msg.textContent=t;status(t);renderSources();if(!$('#home').hidden)renderHome()}
 $('#syncBtn').onclick=()=>syncAll(false);
+$('#rebuildBtn').onclick=async e=>{const btn=e.currentTarget;
+ if(!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Sure? Click again to rebuild';setTimeout(()=>{delete btn.dataset.sure;btn.textContent='Rebuild study items from my files'},6000);return}
+ delete btn.dataset.sure;btn.textContent='Rebuild study items from my files';
+ const titles=new Set((S.cfg.sources||[]).flatMap(s=>[s.title,s.title+' (audio)']));let removed=0;
+ for(const it of list()){if(titles.has(it.source)&&!(it.reps>0)&&!(it.hits>0)&&!(it.misses>0)){delete S.items[it.id];removed++}}
+ for(const s of S.cfg.sources||[]){s.hash='';s.src=''}
+ Store.dirty();$('#syncMsg').textContent=`Removed ${removed} unreviewed items. Re-reading your files…`;await syncAll(false)};
 $('#pasteBtn').onclick=async()=>{const t=$('#pasteBox').value.trim();if(!t)return;$('#pasteBtn').disabled=true;$('#pasteMsg').textContent='Reading your notes…';
- try{const n=await extract(t,'pasted');$('#pasteMsg').textContent=`Added ${n} new item${n===1?'':'s'}.`;$('#pasteBox').value=''}catch(e){$('#pasteMsg').textContent=e.message}$('#pasteBtn').disabled=false};
+ try{const n=await extract(t,'pasted',st=>$('#pasteMsg').textContent=`Reading your notes (${st})…`);$('#pasteMsg').textContent=`Added ${n} new item${n===1?'':'s'}.`;$('#pasteBox').value=''}catch(e){$('#pasteMsg').textContent=e.message}$('#pasteBtn').disabled=false};
 
 /* ---------- settings ---------- */
 function renderSettings(){const c=S.cfg;$('#sLevel').value=c.level;$('#sInstr').value=c.instr||'';$('#sRate').value=c.rate;$('#sRateV').textContent=c.rate+'×';if(TTS)pickVoice();else $('#voiceInfo').textContent='This browser can’t speak text aloud.';

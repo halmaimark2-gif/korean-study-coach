@@ -42,9 +42,10 @@ export default async function handler(req, res) {
   if (prompt.length > 60000) return res.status(413).json({ error: "Those notes are too long to send at once. Split them up." });
 
   // 3. Ask Gemini, falling back to a lighter model if the main one is busy or over its free limit.
-  let out = await callGemini(PRIMARY, prompt, key);
+  const temp = Number.isFinite(+body.temperature) && body.temperature !== null ? Math.min(1, Math.max(0, +body.temperature)) : 0.7;
+  let out = await callGemini(PRIMARY, prompt, key, temp);
   if (!out.ok && (out.status === 429 || out.status === 404 || out.status >= 500) && FALLBACK && FALLBACK !== PRIMARY) {
-    out = await callGemini(FALLBACK, prompt, key);
+    out = await callGemini(FALLBACK, prompt, key, temp);
   }
   if (!out.ok) {
     const msg = out.status === 429
@@ -55,7 +56,7 @@ export default async function handler(req, res) {
   return res.status(200).json({ text: out.text });
 }
 
-async function callGemini(model, prompt, key) {
+async function callGemini(model, prompt, key, temperature = 0.7) {
   try {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
@@ -63,7 +64,7 @@ async function callGemini(model, prompt, key) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192, temperature: 0.7 }
+        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192, temperature }
       })
     });
     const j = await r.json().catch(() => ({}));
