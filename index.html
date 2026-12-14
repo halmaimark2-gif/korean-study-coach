@@ -233,6 +233,9 @@ const CONVERT={'application/vnd.openxmlformats-officedocument.presentationml.pre
  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':DOC,'application/msword':DOC,
  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':SHEET,'application/vnd.ms-excel':SHEET,'application/pdf':DOC};
 const kind=m=>CONVERT[m]||m;
+const guessRole=(title,m)=>{const k=kind(m);if(isAudio(m)||k===SLIDES)return 'lesson';if(/note|focus|feedback|correction|review|homework|숙제|메모/i.test(title||''))return 'focus';return k===DOC?'focus':'lesson'};
+const ROLE_LABEL={focus:'📒 Focus notes',lesson:'📚 Lesson content'};
+const roleOf=s=>s.role||guessRole(s.title,s.mimeType);
 const ICON=m=>m==='application/pdf'?'📕':kind(m)===SHEET?'📊':kind(m)===SLIDES?'📽️':isAudio(m)?'🎧':'📄';
 const status=t=>{$('#statusT').textContent=t};
 
@@ -338,7 +341,8 @@ function barHTML(p,min){return '<div class="bar">'+p.map(([k,t])=>`<i style="wid
 /* ---------- items & spaced repetition ---------- */
 const list=()=>Object.values(S.items);
 const due=()=>list().filter(i=>(i.due||0)<=Date.now());
-const weakScore=i=>(i.misses||0)*2+(i.lapses||0)-(i.hits||0)+((i.due||0)<=Date.now()?1:0);
+const weakScore=i=>(i.misses||0)*2+(i.lapses||0)-(i.hits||0)+((i.due||0)<=Date.now()?1:0)+(i.focus&&(i.reps||0)<4?3:0);
+const lessonVocab=(n=25)=>list().filter(i=>!i.focus).sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,n).map(i=>i.ko).join(', ');
 function focus(n){return list().sort((a,b)=>weakScore(b)-weakScore(a)||(a.due||0)-(b.due||0)).slice(0,n)}
 const norm=s=>String(s||'').replace(/[\s.,!?~·…"'()\[\]-]/g,'').toLowerCase();
 function saveItem(it){S.items[it.id]=it;Store.dirty()}
@@ -352,9 +356,9 @@ function grade(it,g){const now=Date.now();it.ease=it.ease||2.5;it.interval=it.in
   it.reps++;it.due=now+it.interval*DAY}
  saveItem(it)}
 function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
-function addItems(arr,source){let added=0;const have=new Set(list().map(i=>norm(i.ko)));
+function addItems(arr,source,meta={}){let added=0;const have=new Set(list().map(i=>norm(i.ko)));
  for(const x of arr||[]){if(!x||!x.ko)continue;const k=norm(x.ko);if(!k||have.has(k))continue;have.add(k);
-  const id=newId()+added;S.items[id]={id,type:['grammar','vocab','pronunciation','expression'].includes(x.type)?x.type:'expression',ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,300),note:String(x.note||'').slice(0,500),example:String(x.example||'').slice(0,300),wrong:String(x.wrong||'').slice(0,200),quote:String(x.source||x.quote||'').slice(0,300),source:source||'',added:Date.now(),due:Date.now(),ease:2.5,interval:0,reps:0,lapses:0,misses:0,hits:0};added++}
+  const id=newId()+added;S.items[id]={id,type:['grammar','vocab','pronunciation','expression'].includes(x.type)?x.type:'expression',ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,300),note:String(x.note||'').slice(0,500),example:String(x.example||'').slice(0,300),wrong:String(x.wrong||'').slice(0,200),quote:String(x.source||x.quote||'').slice(0,300),focus:!!meta.focus,source:source||'',added:Date.now(),due:Date.now(),ease:2.5,interval:0,reps:0,lapses:0,misses:0,hits:0};added++}
  if(added)Store.dirty();return added}
 
 /* ---------- AI (Gemini, through /api/ai) ---------- */
@@ -399,7 +403,7 @@ async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supp
  try{btn&&(btn.disabled=true);await TTS.speak(text,{rate:rate||+S.cfg.rate||.9})}catch(e){status('Could not play audio ('+(e.code||'error')+')')}finally{btn&&(btn.disabled=false)}}
 
 /* review */
-function stReview(){const q=due().sort((a,b)=>(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;
+function stReview(){const q=due().sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;
  const card=()=>{const it=pool[idx];if(!it){stage().innerHTML=`<div class="flash"><div class="big">다 했어요!</div><p class="mut">Nothing else due. Move on when you’re ready.</p></div>`;return}
   stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span></p><div class="flash"><div class="big ko">${esc(it.ko)}</div><p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="ko" style="font-size:18px">${esc(it.example)}</p>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div></div></div>`;
   $('#say').onclick=e=>speak(it.ko,e.currentTarget);$('#rev').onclick=()=>{$('#back').hidden=false;$('#rev').hidden=true};
@@ -408,7 +412,7 @@ function stReview(){const q=due().sort((a,b)=>(a.due||0)-(b.due||0));const pool=
 /* reading */
 async function stReading(t){const f=S.sess.focus;stage().innerHTML=loadingHTML('Writing a passage around your notes…');
  const len=t<=5?'3-4 sentences':t<=10?'6-8 sentences':'10-14 sentences';
- let r;try{r=await ask(`Write an original Korean reading passage (${len}) at the learner's level that naturally uses these items from their teacher's notes:\n${f.map(itemLine).join('\n')}\nThen give a glossary of 6-10 useful words or grammar forms from the passage and ${t<=5?2:3} multiple-choice comprehension questions in English.`,'{"title":"Korean title","passage":"Korean text","translation":"English translation","glossary":[{"ko":"","en":""}],"questions":[{"q":"","options":["","","",""],"answer":0}]}')}catch(e){return fail(e,()=>stReading(t))}
+ let r;try{r=await ask(`Write an original Korean reading passage (${len}) at the learner's level that naturally uses these items from their teacher's notes:\n${f.map(itemLine).join('\n')}${lessonVocab()?`\nWhere natural, also reuse words and patterns from the learner's recent lessons: ${lessonVocab()}. Avoid vocabulary far above what they have studied.`:''}\nThen give a glossary of 6-10 useful words or grammar forms from the passage and ${t<=5?2:3} multiple-choice comprehension questions in English.`,'{"title":"Korean title","passage":"Korean text","translation":"English translation","glossary":[{"ko":"","en":""}],"questions":[{"q":"","options":["","","",""],"answer":0}]}')}catch(e){return fail(e,()=>stReading(t))}
  const words=String(r.passage||'').split(/(\s+)/).map(w=>/\s/.test(w)?w:`<span class="w">${esc(w)}</span>`).join('');
  stage().innerHTML=`<div class="row" style="justify-content:space-between"><h3 class="ko" style="font-size:24px">${esc(r.title)}</h3><button id="say">▶ Listen</button></div><p class="passage ko">${words}</p><p class="sm mut">Tap any word to hear it. Read aloud once, then check the questions.</p><details><summary>Translation</summary><p>${esc(r.translation)}</p></details><h3 style="margin-top:16px">Glossary</h3><div class="gloss">${(r.glossary||[]).map(g=>`<div><span class="ko">${esc(g.ko)}</span> <span class="mut">${esc(g.en)}</span></div>`).join('')}</div><div id="qs">${(r.questions||[]).map((q,i)=>`<div class="q" data-a="${+q.answer||0}"><b>${i+1}. ${esc(q.q)}</b>${(q.options||[]).map((o,j)=>`<button data-j="${j}">${esc(o)}</button>`).join('')}</div>`).join('')}</div>`;
  $('#say').onclick=e=>speak(r.passage,e.currentTarget);
@@ -418,7 +422,7 @@ async function stReading(t){const f=S.sess.focus;stage().innerHTML=loadingHTML('
 /* writing */
 async function stWriting(t){const f=S.sess.focus.filter(i=>i.type!=='pronunciation');const pick=(f.length?f:S.sess.focus).slice(0,t>=15?3:2);
  stage().innerHTML=loadingHTML('Making a writing prompt…');
- let p;try{p=await ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}catch(e){return fail(e,()=>stWriting(t))}
+ let p;try{p=await ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday${lessonVocab(15)?`, and connected to topics from recent lessons (${lessonVocab(15)})`:''}. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}catch(e){return fail(e,()=>stWriting(t))}
  stage().innerHTML=`<p class="mut sm">Use: ${pick.map(i=>`<span class="pill ko">${esc(i.ko)}</span>`).join(' ')}</p><h3>${esc(p.prompt_en)}</h3><p class="ko">${esc(p.prompt_ko)}</p><details><summary>Hints</summary><ul>${(p.hints||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul></details><textarea id="wBox" class="ko" style="margin-top:12px;min-height:160px;font-size:18px" placeholder="한국어로 써 보세요…"></textarea><div class="row" style="margin-top:8px"><button class="p" id="check">Check my writing</button>${DICT?'<button id="mic">🎙 Dictate</button>':''}</div><div id="fb"></div>`;
  wireMic('#mic','#wBox');
  $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking your writing carefully… (about 20 seconds)');
@@ -485,7 +489,7 @@ async function stWrap(){const s=S.sess;const miss=[...new Set(s.log.misses)];con
 function renderNotes(){const ty=$('#nFilter').value,q=$('#nSearch').value.trim().toLowerCase();
  const rows=list().filter(i=>(!ty||i.type===ty)&&(!q||(i.ko+i.en+i.note).toLowerCase().includes(q))).sort((a,b)=>(b.added||0)-(a.added||0));
  const dueTxt=i=>{const d=Math.ceil(((i.due||0)-Date.now())/DAY);return d<=0?'<b style="color:var(--red)">now</b>':d===1?'tomorrow':`in ${d} days`};
- $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td class="ko" style="font-size:18px">${esc(i.ko)}</td><td>${esc(i.en)}</td><td class="sm">${esc(i.note)}${i.wrong?`<div><s class="ko">${esc(i.wrong)}</s> → <span class="ko">${esc(i.ko)}</span></div>`:''}${i.quote?`<div class="mut">“${esc(i.quote)}”</div>`:''}</td><td><span class="pill">${esc(i.type)}</span></td><td class="sm">${dueTxt(i)}</td><td class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
+ $('#nTable').innerHTML=`<thead><tr><th>Korean</th><th>Meaning</th><th>Teacher’s note</th><th>Type</th><th>Next review</th><th>Right / wrong</th><th></th></tr></thead><tbody>${rows.map(i=>`<tr data-id="${esc(i.id)}"><td class="ko" style="font-size:18px">${esc(i.ko)}</td><td>${esc(i.en)}</td><td class="sm">${esc(i.note)}${i.wrong?`<div><s class="ko">${esc(i.wrong)}</s> → <span class="ko">${esc(i.ko)}</span></div>`:''}${i.quote?`<div class="mut">“${esc(i.quote)}”</div>`:''}</td><td><span class="pill">${esc(i.type)}</span>${i.focus?' <span class="pill" style="border-color:var(--red);color:var(--red)">focus</span>':''}</td><td class="sm">${dueTxt(i)}</td><td class="sm">${i.hits||0} / ${(i.misses||0)+(i.lapses||0)}</td><td><button data-a="edit">Edit</button> <button data-a="del">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">No items yet.</td></tr>'}</tbody>`}
 $('#nFilter').onchange=renderNotes;$('#nSearch').oninput=renderNotes;
 let editing=null;
 $('#addBtn').onclick=()=>{editing=null;$('#fKo').value=$('#fEn').value=$('#fNote').value='';$('#addForm').hidden=false;$('#fKo').focus()};
@@ -500,7 +504,7 @@ $('#nTable').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i
 
 /* ---------- sources: Google Picker + Drive export ---------- */
 function renderSources(){const L=S.cfg.sources||[];
- $('#linked').innerHTML=L.length?L.map((s,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row" style="justify-content:space-between"><span>${ICON(s.mimeType)} ${esc(s.title)} <span class="mut sm">${s.lastSync?'synced '+new Date(s.lastSync).toLocaleDateString():'not synced yet'}</span></span><span class="row">${isAudio(s.mimeType)?`<button data-play="${i}">▶ Play</button>`:''}<button data-i="${i}">Remove</button></span></div>${(s.transcript||[]).length?`<details class="sm" style="margin-top:6px"><summary>Transcript (${s.transcript.length} lines)</summary>${s.transcript.map(t=>`<div style="margin:4px 0"><span class="ko" style="font-size:16px">${esc(t.ko)}</span> <span class="mut">${esc(t.en)}</span></div>`).join('')}</details>`:''}<div class="player"></div></div>`).join(''):'<p class="mut sm">No files linked yet.</p>';
+ $('#linked').innerHTML=L.length?L.map((s,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row" style="justify-content:space-between"><span>${ICON(s.mimeType)} ${esc(s.title)} <span class="mut sm">${s.lastSync?'synced '+new Date(s.lastSync).toLocaleDateString():'not synced yet'}</span></span><span class="row">${isAudio(s.mimeType)?`<button data-play="${i}">▶ Play</button>`:''}<button data-i="${i}">Remove</button></span></div><div class="row sm" style="margin-top:6px"><select data-role="${i}" style="width:auto;padding:6px 8px">${Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}"${roleOf(s)===k?' selected':''}>${v}</option>`).join('')}</select><input data-about="${i}" placeholder="About this file (optional), e.g. ignore the homework page" value="${esc(s.about||'')}" style="flex:1 1 220px;padding:6px 8px"></div>${(s.transcript||[]).length?`<details class="sm" style="margin-top:6px"><summary>Transcript (${s.transcript.length} lines)</summary>${s.transcript.map(t=>`<div style="margin:4px 0"><span class="ko" style="font-size:16px">${esc(t.ko)}</span> <span class="mut">${esc(t.en)}</span></div>`).join('')}</details>`:''}<div class="player"></div></div>`).join(''):'<p class="mut sm">No files linked yet.</p>';
  $('#autoSync').checked=!!S.cfg.autoSync}
 const audioUrls={};
 $('#linked').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
@@ -512,6 +516,11 @@ $('#linked').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   b.disabled=false;return}
  S.cfg.sources.splice(+b.dataset.i,1);saveCfg();renderSources()};
 $('#autoSync').onchange=e=>{S.cfg.autoSync=e.target.checked;saveCfg()};
+$('#linked').addEventListener('change',e=>{const r=e.target.dataset.role,a=e.target.dataset.about;
+ if(r!==undefined){const s=S.cfg.sources[+r];s.role=e.target.value;s.hash='';s.src='';
+  for(const it of list())if(it.source===s.title||it.source===s.title+' (audio)'){it.focus=s.role==='focus'}
+  Store.dirty();$('#syncMsg').textContent=`${s.title} is now ${ROLE_LABEL[s.role]}. Items updated; press Sync now to re-read it.`}
+ if(a!==undefined){const s=S.cfg.sources[+a];s.about=e.target.value.trim().slice(0,500);s.hash='';s.src='';Store.dirty();$('#syncMsg').textContent='Saved. Press Sync now to re-read that file with your instructions.'}});
 let pickerReady=null;
 function loadPicker(){return pickerReady||(pickerReady=new Promise((res,rej)=>{if(!window.gapi)return rej(new Error('Google Picker didn’t load. Check your connection and reload.'));gapi.load('picker',{callback:res,onerror:()=>rej(new Error('Google Picker failed to load.'))})}))}
 $('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
@@ -522,7 +531,7 @@ $('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
  const all=new P.DocsView(P.ViewId.DOCS).setMimeTypes(MT).setMode(P.DocsViewMode.LIST).setLabel('All notes & audio');
  new P.PickerBuilder().addView(myDrive).addView(shared).addView(drives).addView(all).enableFeature(P.Feature.MULTISELECT_ENABLED).enableFeature(P.Feature.SUPPORT_DRIVES).setOAuthToken(Auth.token).setDeveloperKey(CFG.GOOGLE_API_KEY).setAppId(CFG.GOOGLE_APP_ID).setTitle('Choose your Korean notes').setCallback(d=>{
   if(d[google.picker.Response.ACTION]!==google.picker.Action.PICKED)return;
-  let n=0;for(const f of d[google.picker.Response.DOCUMENTS]||[]){const id=f[google.picker.Document.ID];if(S.cfg.sources.some(s=>s.id===id))continue;S.cfg.sources.push({id,title:String(f[google.picker.Document.NAME]||'Untitled'),mimeType:f[google.picker.Document.MIME_TYPE],lastSync:0,hash:''});n++}
+  let n=0;for(const f of d[google.picker.Response.DOCUMENTS]||[]){const id=f[google.picker.Document.ID];if(S.cfg.sources.some(s=>s.id===id))continue;const title=String(f[google.picker.Document.NAME]||'Untitled'),mt=f[google.picker.Document.MIME_TYPE];S.cfg.sources.push({id,title,mimeType:mt,role:guessRole(title,mt),about:'',lastSync:0,hash:''});n++}
   saveCfg();renderSources();$('#syncMsg').textContent=n?`Linked ${n} file${n===1?'':'s'}. Press Sync now to pull in your notes.`:'Those files were already linked.'}).build().setVisible(true)}
  catch(e){$('#syncMsg').textContent=e.message}};
 const hash=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return String(h)};
@@ -537,10 +546,13 @@ async function readFile(s){if(!CONVERT[s.mimeType])return exportText(s.id,s.mime
  finally{gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(tmp.id)}`,{method:'DELETE'}).catch(()=>{})}}
 function chunks(text,size=5000){const out=[];let cur='';for(const line of String(text).split(/\n/)){if(cur.length+line.length>size&&cur){out.push(cur);cur=''}cur+=line+'\n'}if(cur.trim())out.push(cur);return out.slice(0,12)}
 const ITEM_SHAPE='{"items":[{"type":"grammar|vocab|pronunciation|expression","ko":"Korean form exactly as in the notes","en":"meaning in English","note":"what to remember or fix, using the teacher\'s explanation","example":"a Korean example sentence copied from the notes if there is one, else empty","wrong":"the learner\'s incorrect version if the notes show a correction, else empty","source":"the exact line(s) from the notes this item comes from"}]}';
-async function extract(text,source,onStep){const have=list().map(i=>i.ko).slice(0,300).join(' | ');const parts=chunks(text);let added=0;
+async function extract(text,source,onStep,src={}){const role=src.role||'focus',about=(src.about||'').trim();const have=list().map(i=>i.ko).slice(0,300).join(' | ');const parts=chunks(text);let added=0;
  for(let k=0;k<parts.length;k++){onStep&&onStep(`part ${k+1} of ${parts.length}`);
-  const draft=await ask(`You are helping a learner study from their Korean teacher's own lesson notes. The notes may mix Korean and English, list vocabulary, explain grammar, and show corrections of the learner's mistakes (e.g. "wrong → right", crossed out text, ✗/✓).
-Extract EVERY concrete thing the learner should study from the notes below: each vocabulary word or phrase, each grammar pattern, each pronunciation point, each set expression, and each corrected mistake.
+  const what=role==='lesson'
+   ?`This is LESSON CONTENT from the learner's Korean course (slides or handouts used in class). Extract the vocabulary, grammar patterns, set expressions and pronunciation points it teaches, with example sentences where the material gives them. Ignore titles, page numbers, instructions and decoration.`
+   :`These are the teacher's FOCUS NOTES for this learner: the specific things the teacher picked out during lessons for the learner to work on in self-study (often the learner's own mistakes with corrections, plus words and patterns to practise). Every point here is high priority. Extract EVERY one of them: each correction, word, phrase, grammar pattern and pronunciation point.`;
+  const draft=await ask(`You are helping a learner study from their Korean teacher's materials. The text may mix Korean and English.
+${what}${about?`\nThe learner says about this file: "${about}" Follow this.`:''}
 STRICT RULES:
 - Only use what is actually in these notes. Do not add anything the teacher did not write.
 - Copy Korean EXACTLY as the teacher wrote it (spelling and spacing). Never "improve" or invent Korean.
@@ -564,21 +576,21 @@ NOTES:
 
 ITEMS:
 ${JSON.stringify(draft.items)}`,ITEM_SHAPE,{temp:0.1})}catch{}
-  added+=addItems((final.items||[]).length?final.items:draft.items,source)}
+  added+=addItems((final.items||[]).length?final.items:draft.items,source,{focus:role==='focus'})}
  return added}
 async function transcribe(s){await Auth.ensure();
- const r=await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({fileId:s.id,level:S.cfg.level})});
+ const r=await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({fileId:s.id,level:S.cfg.level,about:s.about||''})});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`Transcription failed (${r.status})`);
  const d=parseJSON(j.text);s.transcript=(d.transcript||[]).filter(t=>t&&t.ko).slice(0,80).map(t=>({ko:String(t.ko).slice(0,300),en:String(t.en||'').slice(0,300)}));
- return addItems(d.items,s.title+' (audio)')}
+ return addItems(d.items,s.title+' (audio)',{focus:roleOf(s)==='focus'})}
 async function syncAll(auto){const msg=$('#syncMsg');const L=S.cfg.sources||[];if(!L.length){msg.textContent='Choose some notes or audio first.';return}
  $('#syncBtn').disabled=true;let total=0,changed=0;
  for(const s of L){msg.textContent=`Reading ${s.title}…`;if(auto)status(`Syncing ${s.title}…`);
   try{if(isAudio(s.mimeType)){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime,size&supportsAllDrives=true`)).json();const h=m.md5Checksum||(m.modifiedTime+':'+m.size);
     if(h!==s.hash){changed++;msg.textContent=`Listening to ${s.title} and transcribing… (this can take up to a minute)`;total+=await transcribe(s);s.hash=h}}
    else if(CONVERT[s.mimeType]){const m=await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(s.id)}?fields=md5Checksum,modifiedTime&supportsAllDrives=true`)).json();const ck=m.md5Checksum||m.modifiedTime;
-    if(ck!==s.src){const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`);s.hash=h}s.src=ck}}
-   else{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`);s.hash=h}}
+    if(ck!==s.src){const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`,{role:roleOf(s),about:s.about});s.hash=h}s.src=ck}}
+   else{const txt=await readFile(s);const h=hash(txt);if(h!==s.hash){changed++;msg.textContent=`Finding new study items in ${s.title}…`;total+=await extract(txt,s.title,st=>msg.textContent=`Finding new study items in ${s.title} (${st})…`,{role:roleOf(s),about:s.about});s.hash=h}}
    s.lastSync=Date.now()}
   catch(e){msg.textContent=`${s.title}: ${e.message}`;if(auto)status(`Sync stopped at ${s.title}: ${e.message}`);$('#syncBtn').disabled=false;saveCfg();return}}
  S.cfg.lastSync=Date.now();saveCfg();$('#syncBtn').disabled=false;

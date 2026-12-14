@@ -33,6 +33,7 @@ export default async function handler(req, res) {
   const body = typeof req.body === "string" ? safeParse(req.body) : req.body || {};
   const fileId = String(body.fileId || "");
   const level = String(body.level || "").slice(0, 60);
+  const about = String(body.about || "").slice(0, 500);
   if (!/^[\w-]{10,}$/.test(fileId)) return res.status(400).json({ error: "Missing file" });
   const auth = { Authorization: "Bearer " + token };
   let meta;
@@ -61,6 +62,7 @@ export default async function handler(req, res) {
     `This audio comes from a Korean teacher's lesson slides for an English-speaking learner (level: ${level || "unknown"}). ` +
     `1) Transcribe every Korean phrase or sentence exactly as spoken, in Hangul, each with a natural English translation. Include any English the teacher says only if it explains something. ` +
     `2) List the concrete things the learner should study from it: vocabulary, grammar, pronunciation points and set expressions. ` +
+    (about ? `The learner says about this file: "${about}". Follow this. ` : "") +
     `Reply with JSON only: {"transcript":[{"ko":"","en":""}],"items":[{"type":"grammar|vocab|pronunciation|expression","ko":"","en":"","note":""}]}`;
   let out = await callGemini(PRIMARY, mime, b64, prompt, key);
   if (!out.ok && (out.status === 429 || out.status === 404 || out.status >= 500) && FALLBACK !== PRIMARY) {
