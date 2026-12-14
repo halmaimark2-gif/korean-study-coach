@@ -402,7 +402,7 @@ function runStep(){const s=S.sess;const [k,t]=s.plan[s.i];
  $('#nextBtn').textContent=s.i===s.plan.length-1?'Finish':'Next part →';
  clearInterval(tick);const end=Date.now()+t*60e3;const tm=$('#timer');
  const up=()=>{const r=Math.round((end-Date.now())/1000);tm.classList.toggle('up',r<=0);tm.textContent=r>0?`${Math.floor(r/60)}:${String(r%60).padStart(2,'0')}`:'Time’s up'};up();tick=setInterval(up,1000);
- ({review:stReview,reading:stReading,writing:stWriting,speaking:stSpeaking,wrap:stWrap})[k](t)}
+ ({review:stReview,reading:stReading,writing:stWriting,speaking:stSpeaking,wrap:stWrap})[k](t);prepareAhead()}
 $('#nextBtn').onclick=()=>{const s=S.sess;if(!s)return;TTS&&TTS.stop();if(s.i<s.plan.length-1){s.i++;runStep()}else endSession(false)};
 $('#endBtn').onclick=()=>endSession(false);
 async function endSession(silent){const s=S.sess;if(!s)return;clearInterval(tick);TTS&&TTS.stop();S.sess=null;
@@ -411,6 +411,13 @@ async function endSession(silent){const s=S.sess;if(!s)return;clearInterval(tick
  if(!silent){status(`Session saved: ${rec.minutes} min. 수고했어요!`);show('home')}}
 const stage=()=>$('#stage');
 const loadingHTML=t=>`<div class="loading">${esc(t)}</div>`;
+// Prepare a later part's AI content in the background so it's ready on arrival
+function pre(key,fn){const s=S.sess;if(!s)return;s.pre=s.pre||{};if(s.pre[key])return;const pr=fn();pr.catch(()=>{});s.pre[key]=pr}
+function take(key,fn){const s=S.sess,pr=s&&s.pre&&s.pre[key];if(pr){delete s.pre[key];return pr}return fn()}
+function prepareAhead(){const s=S.sess;if(!s)return;const ks=s.plan.slice(s.i+1).map(([k,t])=>[k,t]);
+ let d=1500;for(const [k,t] of ks){if(k==='writing')setTimeout(()=>S.sess===s&&pre('writing',()=>writingTaskReq(t)),d),d+=4000;
+  if(k==='speaking')setTimeout(()=>S.sess===s&&pre('speaking',()=>speakingReq(t)),d),d+=4000}
+ const nx=s.plan[s.i+1];if(nx&&nx[0]==='wrap')setTimeout(()=>S.sess===s&&pre('wrap',()=>wrapReq()),d)}
 function fail(e,retry){stage().innerHTML=`<p class="err">${esc(e.message||e)}</p><div class="row"><button id="retry">Try again</button></div>`;$('#retry').onclick=retry}
 async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supported in this browser.');return}
  try{btn&&(btn.disabled=true);await TTS.speak(text,{rate:rate||+S.cfg.rate||.9})}catch(e){status('Could not play audio ('+(e.code||'error')+')')}finally{btn&&(btn.disabled=false)}}
@@ -433,9 +440,11 @@ async function stReading(t){const f=S.sess.focus;stage().innerHTML=loadingHTML('
  $('#qs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const q=b.closest('.q');if(q.dataset.done)return;q.dataset.done=1;const a=+q.dataset.a;q.querySelectorAll('button')[a]?.classList.add('right');if(+b.dataset.j!==a)b.classList.add('wrong')}}
 
 /* writing */
-async function stWriting(t){const f=S.sess.focus.filter(i=>i.type!=='pronunciation');const pick=(f.length?f:S.sess.focus).slice(0,t>=15?3:2);
+function writingPick(){const f=S.sess.focus.filter(i=>i.type!=='pronunciation');return f.length?f:S.sess.focus}
+function writingTaskReq(t){const pick=writingPick().slice(0,t>=15?3:2);return ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday${lessonVocab(15)?`, and connected to topics from recent lessons (${lessonVocab(15)})`:''}. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}
+async function stWriting(t){const pick=writingPick().slice(0,t>=15?3:2);
  stage().innerHTML=loadingHTML('Making a writing prompt…');
- let p;try{p=await ask(`Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday${lessonVocab(15)?`, and connected to topics from recent lessons (${lessonVocab(15)})`:''}. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}catch(e){return fail(e,()=>stWriting(t))}
+ let p;try{p=await take('writing',()=>writingTaskReq(t))}catch(e){return fail(e,()=>stWriting(t))}
  stage().innerHTML=`<p class="mut sm">Use: ${pick.map(i=>`<span class="pill ko">${esc(i.ko)}</span>`).join(' ')}</p><h3>${esc(p.prompt_en)}</h3><p class="ko">${esc(p.prompt_ko)}</p><details><summary>Hints</summary><ul>${(p.hints||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul></details><textarea id="wBox" class="ko" style="margin-top:12px;min-height:160px;font-size:18px" placeholder="한국어로 써 보세요…"></textarea><div class="row" style="margin-top:8px"><button class="p" id="check">Check my writing</button>${DICT?'<button id="mic">🎙 Dictate</button>':''}</div><div id="fb"></div>`;
  wireMic('#mic','#wBox');
  $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking your writing… (usually 10–20 seconds)');
@@ -483,8 +492,9 @@ function wireMic(btnSel,boxSel){const b=$(btnSel);if(!b||!DICT)return;let on=fal
  b.onclick=()=>{if(on){DICT.stop();return}DICT.start().catch(e=>status(e.code==='not_granted'?'Microphone not allowed. Typing still works.':'Dictation could not start.'))}}
 
 /* speaking */
+function speakingReq(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;return ask(`Write ${n} natural spoken Korean sentences at the learner's level for shadowing practice. Prioritise the pronunciation points, then the grammar and vocab, from these teacher notes:\n${f.map(itemLine).join('\n')}\nFor each, give the English meaning and a short pronunciation tip (sound changes like 연음, 비음화, 경음화, 받침) written in English with Korean examples.`,'{"sentences":[{"ko":"","en":"","tip":""}]}')}
 async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage().innerHTML=loadingHTML('Preparing sentences to shadow…');
- let r;try{r=await ask(`Write ${n} natural spoken Korean sentences at the learner's level for shadowing practice. Prioritise the pronunciation points, then the grammar and vocab, from these teacher notes:\n${f.map(itemLine).join('\n')}\nFor each, give the English meaning and a short pronunciation tip (sound changes like 연음, 비음화, 경음화, 받침) written in English with Korean examples.`,'{"sentences":[{"ko":"","en":"","tip":""}]}')}catch(e){return fail(e,()=>stSpeaking(t))}
+ let r;try{r=await take('speaking',()=>speakingReq(t))}catch(e){return fail(e,()=>stSpeaking(t))}
  const ss=r.sentences||[];
  stage().innerHTML=`<p class="mut sm">Listen, repeat out loud 2–3 times, then ${DICT?'record yourself and compare':'rate yourself'}.${DICT?'':' (Speech checking needs Chrome or Edge.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="ko">${esc(s.ko)}</div><div class="mut sm">${esc(s.en)}</div><div class="sm" style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button data-a="rec">🎙 Say it</button>':''}<button data-a="good">Nailed it</button><button data-a="bad">Struggled</button></div><div class="out sm"></div></div>`).join('')}`;
  let recBox=null;
@@ -498,8 +508,9 @@ async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage(
 function similarity(a,b){if(!a&&!b)return 1;const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return 1-p[n]/Math.max(m,n)}
 
 /* wrap-up */
+function wrapReq(){const s=S.sess;const miss=[...new Set(s.log.misses)];const f=s.focus.slice(0,4);return ask(`Give a short, clear explanation for each of these study items, with 2 example sentences each, and a good English web-search phrase to find more lessons on it:\n${f.map(itemLine).join('\n')}${miss.length?`\nThings the learner got wrong this session: ${miss.join(' / ')}`:''}\nAlso write a 3-5 line note the learner can show their teacher about what still feels hard.`,'{"items":[{"ko":"","explain":"","examples":[{"ko":"","en":""}],"search":""}],"teacher_note":""}')}
 async function stWrap(){const s=S.sess;const miss=[...new Set(s.log.misses)];const f=s.focus.slice(0,4);stage().innerHTML=loadingHTML('Pulling together explanations and resources…');
- let r;try{r=await ask(`Give a short, clear explanation for each of these study items, with 2 example sentences each, and a good English web-search phrase to find more lessons on it:\n${f.map(itemLine).join('\n')}${miss.length?`\nThings the learner got wrong this session: ${miss.join(' / ')}`:''}\nAlso write a 3-5 line note the learner can show their teacher about what still feels hard.`,'{"items":[{"ko":"","explain":"","examples":[{"ko":"","en":""}],"search":""}],"teacher_note":""}')}catch(e){return fail(e,()=>stWrap())}
+ let r;try{r=await take('wrap',()=>wrapReq())}catch(e){return fail(e,()=>stWrap())}
  const links=it=>{const q=encodeURIComponent(it.ko),sq=encodeURIComponent(it.search||('Korean grammar '+it.ko));return `<a href="https://korean.dict.naver.com/koendict/#/search?query=${q}" target="_blank" rel="noopener">Naver dictionary</a><a href="https://www.youtube.com/results?search_query=${sq}" target="_blank" rel="noopener">YouTube lessons</a><a href="https://www.google.com/search?q=${sq}" target="_blank" rel="noopener">Web search</a>`};
  stage().innerHTML=`<h3>Today’s focus, explained</h3>${(r.items||[]).map(it=>`<div class="res"><b class="ko" style="font-size:19px">${esc(it.ko)}</b><p style="margin:4px 0">${esc(it.explain)}</p>${(it.examples||[]).map(x=>`<div><span class="ko">${esc(x.ko)}</span> <span class="mut sm">${esc(x.en)}</span></div>`).join('')}<div style="margin-top:6px">${links(it)}</div></div>`).join('')}<h3 style="margin-top:18px">Note for your teacher</h3><div class="sent" style="white-space:pre-wrap">${esc(r.teacher_note)}</div><button id="copyT">Copy note</button>`;
  $('#copyT').onclick=async e=>{try{await navigator.clipboard.writeText(r.teacher_note);e.target.textContent='Copied'}catch{e.target.textContent='Select and copy the text above'}}}
