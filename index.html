@@ -175,6 +175,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <h3>Google Docs &amp; Sheets</h3>
 <p class="mut sm" style="margin-top:0">Pick the files your teacher’s notes live in. When you sync, new corrections are pulled in as study items, and items you already have keep their progress.</p>
 <button class="p" id="pickBtn">Choose files from Google Drive</button>
+<p class="mut sm" style="margin:8px 0 0">Tip: in the picker, <b>double-click a folder</b> to open it, then select files. Press <b>Ctrl+A</b> (or hold <b>Ctrl</b>/<b>Shift</b> and click) to pick several at once. Notes your teacher shared with you are under <b>Shared with me</b>.</p>
 <h3 style="margin-top:18px">Linked files</h3>
 <div id="linked"></div>
 <div class="row" style="margin-top:12px"><button class="p" id="syncBtn">Sync now</button><label class="row sm"><input type="checkbox" id="autoSync" style="width:auto"> Sync automatically when I sign in</label></div>
@@ -469,8 +470,12 @@ $('#autoSync').onchange=e=>{S.cfg.autoSync=e.target.checked;saveCfg()};
 let pickerReady=null;
 function loadPicker(){return pickerReady||(pickerReady=new Promise((res,rej)=>{if(!window.gapi)return rej(new Error('Google Picker didn’t load. Check your connection and reload.'));gapi.load('picker',{callback:res,onerror:()=>rej(new Error('Google Picker failed to load.'))})}))}
 $('#pickBtn').onclick=async()=>{try{await Auth.ensure();await loadPicker();
- const view=new google.picker.DocsView(google.picker.ViewId.DOCS).setMimeTypes(DOC+','+SHEET).setIncludeFolders(true).setMode(google.picker.DocsViewMode.LIST);
- new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(Auth.token).setDeveloperKey(CFG.GOOGLE_API_KEY).setAppId(CFG.GOOGLE_APP_ID).setTitle('Choose your Korean notes').setCallback(d=>{
+ const P=google.picker,mk=()=>new P.DocsView(P.ViewId.DOCS).setMimeTypes(DOC+','+SHEET).setIncludeFolders(true).setSelectFolderEnabled(false).setMode(P.DocsViewMode.LIST);
+ const myDrive=mk().setParent('root').setLabel('My Drive (folders)');
+ const shared=mk().setOwnedByMe(false).setLabel('Shared with me');
+ const drives=mk().setEnableDrives(true).setLabel('Shared drives');
+ const all=new P.DocsView(P.ViewId.DOCS).setMimeTypes(DOC+','+SHEET).setMode(P.DocsViewMode.LIST).setLabel('All Docs & Sheets');
+ new P.PickerBuilder().addView(myDrive).addView(shared).addView(drives).addView(all).enableFeature(P.Feature.MULTISELECT_ENABLED).enableFeature(P.Feature.SUPPORT_DRIVES).setOAuthToken(Auth.token).setDeveloperKey(CFG.GOOGLE_API_KEY).setAppId(CFG.GOOGLE_APP_ID).setTitle('Choose your Korean notes').setCallback(d=>{
   if(d[google.picker.Response.ACTION]!==google.picker.Action.PICKED)return;
   let n=0;for(const f of d[google.picker.Response.DOCUMENTS]||[]){const id=f[google.picker.Document.ID];if(S.cfg.sources.some(s=>s.id===id))continue;S.cfg.sources.push({id,title:String(f[google.picker.Document.NAME]||'Untitled'),mimeType:f[google.picker.Document.MIME_TYPE],lastSync:0,hash:''});n++}
   saveCfg();renderSources();$('#syncMsg').textContent=n?`Linked ${n} file${n===1?'':'s'}. Press Sync now to pull in your notes.`:'Those files were already linked.'}).build().setVisible(true)}
