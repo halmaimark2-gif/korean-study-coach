@@ -117,7 +117,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <p class="mut" style="margin-top:0">Each session is built from your teacher’s notes: review the cards that are due, read, write, speak, then wrap up.</p>
 <div id="scope" style="margin-bottom:14px"></div>
 <div class="lens" id="lens"></div>
-<div class="row" style="margin-top:14px"><button class="p" id="convoBtn">💬 Conversation practice</button><button id="listenBtn">🎧 Hands-free listening</button><button id="weekBtn">📝 Weekly summary for my teacher</button></div>
+<div class="row" style="margin-top:14px"><button class="p" id="convoBtn">💬 Conversation practice</button><button id="classBtn">🏫 Before class</button><button id="dictBtn">✍️ Listen &amp; type</button><button id="listenBtn">🎧 Hands-free listening</button><button id="weekBtn">📝 Weekly summary for my teacher</button></div>
 <div class="legend" id="legend" style="margin-top:14px"></div>
 </div>
 <div>
@@ -125,6 +125,7 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <div class="card">
 <h3>Weakest spots right now</h3>
 <ol class="weak" id="weak"></ol>
+<button id="weakConvo" class="sm">💬 Practise these in a conversation</button>
 </div>
 <div class="card" style="margin-top:16px"><h3>Your common mistakes</h3><div id="mist"></div></div>
 <div class="card" style="margin-top:16px"><h3>Study calendar</h3><div id="heat"></div></div>
@@ -206,6 +207,8 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 
 <section id="listen" hidden></section>
 <section id="summary" hidden></section>
+<section id="class" hidden></section>
+<section id="dict" hidden></section>
 <section id="convo" hidden></section>
 <section id="settings" hidden>
 <h2 style="margin-top:8px">Tune your sessions</h2>
@@ -292,6 +295,13 @@ mark.tg{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;bord
 .stars{font-size:28px;color:#f5b301;letter-spacing:4px}
 .pbars{display:grid;gap:10px;margin:16px 0}.areas li{margin:8px 0}
 </style>
+<style>
+.badge{display:inline-block;background:var(--red);color:#fff;border-radius:99px;font-size:12px;padding:0 7px;margin-left:4px}
+.askT{min-height:30px!important;padding:2px 10px!important;font-size:13px!important;opacity:.85}
+.askrow{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+u.miss{text-decoration:none;background:color-mix(in srgb,var(--red) 22%,transparent);border-bottom:2px solid var(--red);border-radius:3px}
+#weakConvo{margin-top:6px}
+</style>
 <script src="/config.js"></script>
 <script>
 {
@@ -354,7 +364,7 @@ async function signIn(other){if(!Auth.tc){status('Google sign-in is still loadin
 $('#signIn').onclick=()=>signIn(false);$('#otherAcct').onclick=e=>{e.preventDefault();signIn(true)};
 $('#signOut').onclick=async()=>{if(S.sess)await endSession(true);await Store.flush();
  Auth.token=null;Auth.exp=0;S.user=null;try{localStorage.removeItem('kc_sess');localStorage.removeItem('kc_user')}catch{}S.items={};S.cfg=structuredClone(DEF);S.history=[];S.stats={};Store.fileId=null;stopListen();
- for(const s of ['home','session','notes','sources','settings','listen','convo','summary'])$('#'+s).hidden=true;CV.on=false;CV.turns=[];
+ for(const s of ['home','session','notes','sources','settings','listen','convo','summary','class','dict'])$('#'+s).hidden=true;CV.on=false;CV.turns=[];
  $('#acct').hidden=true;$('#nav').hidden=true;$('#signin').hidden=false;$('#saveT').textContent='';status('Signed out.');renderSignInBtn()};
 function renderSignInBtn(){let h='';try{h=localStorage.getItem('kc_hint')||''}catch{}$('#signInT').textContent=h?'Continue as '+h:'Sign in with Google';$('#otherAcct').hidden=!h}
 
@@ -460,7 +470,7 @@ const DICT=(()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecogniti
   stop(){cancelled=false;stop();return Promise.resolve()}}})();
 
 /* ---------- navigation ---------- */
-function show(v){if(v!=='listen'&&typeof LM!=='undefined'&&LM.on)stopListen();for(const s of ['home','session','notes','sources','settings','listen','convo','summary'])$('#'+s).hidden=s!==v;if(v!=='convo'&&typeof TTS!=='undefined'&&TTS&&!$('#convo').hidden)TTS.stop();
+function show(v){if(v!=='listen'&&typeof LM!=='undefined'&&LM.on)stopListen();for(const s of ['home','session','notes','sources','settings','listen','convo','summary','class','dict'])$('#'+s).hidden=s!==v;if(v!=='convo'&&typeof TTS!=='undefined'&&TTS&&!$('#convo').hidden)TTS.stop();
  document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));
  applyKoScale();if(v==='home')renderHome();if(v==='notes')renderNotes();if(v==='sources')renderSources();if(v==='settings')renderSettings()}
 $('#nav').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;closePop();if(S.sess)await endSession(true);show(b.dataset.v)});
@@ -521,11 +531,11 @@ function renderHome(){const n=list().length,d=due().length;
  $('#weak').innerHTML=n?(w.length?w.map(i=>`<li><span class="ko">${esc(i.ko)}</span> <span class="mut sm">${esc(i.en)}</span></li>`).join(''):'<li class="mut">Nothing shaky yet. Do a session and this fills in.</li>'):'<li class="mut">No notes yet. Add some under <a href="#" id="goSrc">Sources</a> to get started.</li>';
  const g=$('#goSrc');if(g)g.onclick=e=>{e.preventDefault();show('sources')}
  $('#scope').innerHTML=scopeSelectHTML();$('#scopeSel').onchange=e=>{S.cfg.scope=e.target.value;saveCfg();renderHome()};
- $('#mist').innerHTML=mistakesHTML();$('#heat').innerHTML=heatHTML();
+ $('#mist').innerHTML=mistakesHTML();renderAskBadge();$('#weakConvo').hidden=!focus(5).some(i=>weakScore(i)>0);$('#heat').innerHTML=heatHTML();
  const r=getResume();$('#resume').innerHTML=r?`<div class="resume"><div><b>Pick up where you left off?</b><div class="sm mut">${r.practice?'Practice':r.min+'-minute session'} · ${MODES[r.plan[r.i][0]].n} part</div></div><div class="row"><button class="p" id="resGo">Resume</button><button id="resNo">Discard</button></div></div>`:'';
  if(r){$('#resGo').onclick=()=>resumeSession();$('#resNo').onclick=()=>{clearResume();renderHome()}}}
 $('#mist').addEventListener('click',e=>{const b=e.target.closest('[data-prac]');if(b)startPractice(b.dataset.prac)});
-$('#listenBtn').onclick=()=>openListen();$('#convoBtn').onclick=()=>{if(!S.user)return;openConvo()};$('#weekBtn').onclick=()=>openWeekly();
+$('#listenBtn').onclick=()=>openListen();$('#classBtn').onclick=()=>openClass();$('#dictBtn').onclick=()=>openDict();$('#weakConvo').onclick=()=>practiseWeakConvo();$('#convoBtn').onclick=()=>{if(!S.user)return;openConvo()};$('#weekBtn').onclick=()=>openWeekly();
 $('#lens').addEventListener('click',e=>{const b=e.target.closest('.len');if(!b)return;if(!list().length){status('Add some notes first: open Sources and choose or paste them.');show('sources');return}startSession(+b.dataset.m)});
 
 /* ---------- session ---------- */
@@ -546,7 +556,7 @@ function resumePause(){const s=S.sess;if(!s||!s.paused)return;s.pausedTotal=(s.p
 $('#pauseBtn').onclick=()=>S.sess&&(S.sess.paused?resumePause():pauseSession());
 // leaving the app (switching apps, locking the phone) pauses and saves everything
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(S.sess)pauseSession();if(typeof saveCV==='function')saveCV();if(S.user){try{localStorage.setItem(Store.key(),JSON.stringify(Store.data()))}catch{}if(navigator.onLine&&Auth.token&&Date.now()<Auth.exp)Store.flush()}}});
-async function endSession(silent){const s=S.sess;if(!s)return;clearInterval(tick);TTS&&TTS.stop();Rec.stop();S.sess=null;clearResume();
+async function endSession(silent){const s=S.sess;if(!s)return;tempScope=null;clearInterval(tick);TTS&&TTS.stop();Rec.stop();S.sess=null;clearResume();
  if(s.paused)s.pausedTotal=(s.pausedTotal||0)+(Date.now()-(s.pausedAt||Date.now()));const sc=scoreOf(s.score);const rec={id:newId(),date:Date.now(),minutes:Math.max(0,Math.round((Date.now()-s.start-(s.pausedTotal||0))/60e3)),planned:s.min,misses:[...new Set(s.log.misses)].slice(0,40),hits:s.log.hits.length,score:sc?sc.pts:null,parts:sc?Object.fromEntries(sc.parts.map(([k,v])=>[k,Math.round(v*100)])):null,mist:[...new Set(s.mist||[])]};
  S.history.push(rec);Store.dirty();
  if(!silent){status(`Session saved: ${rec.minutes} min. 수고했어요!`);showSummary(rec)}}
@@ -663,7 +673,7 @@ Go sentence by sentence. For each sentence give a minimal correction and a natur
    ${(c.did_well||[]).length?`<p class="sm"><b>What you did well:</b> ${(c.did_well).map(esc).join(' · ')}</p>`:''}
    <h3 style="margin-top:14px">Sentence by sentence</h3>${(c.sentences||[]).map(s=>`<div class="sent"><div class="ko" style="font-size:17px">${s.ok?'✅':'✏️'} ${esc(s.original)}</div>${s.ok?'':`<div class="ko" style="font-size:17px;margin-top:4px">→ <b>${esc(s.corrected)}</b></div>`}${s.natural&&norm(s.natural)!==norm(s.corrected)?`<div class="sm mut" style="margin-top:4px">More natural: <span class="ko">${esc(s.natural)}</span></div>`:''}</div>`).join('')}
    ${corrected?`<button id="sayC">▶ Listen to the corrected version</button>`:''}
-   <h3 style="margin-top:14px">Mistakes explained</h3>${(c.mistakes||[]).map(m=>`<div class="mist"><span class="pill">${esc(m.category||'')}</span> <s class="ko">${esc(m.original)}</s> → <b class="ko">${esc(m.fix)}</b><div class="sm" style="margin-top:4px">${esc(m.why)}</div>${m.teacher_note?`<div class="sm mut" style="margin-top:4px">📒 Your teacher noted: ${esc(m.teacher_note)}</div>`:''}</div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
+   <h3 style="margin-top:14px">Mistakes explained</h3>${(c.mistakes||[]).map(m=>`<div class="mist"><span class="pill">${esc(m.category||'')}</span> <s class="ko">${esc(m.original)}</s> → <b class="ko">${esc(m.fix)}</b> ${askBtn({ko:m.fix,en:'',ctx:'I wrote '+m.original+'. '+(m.why||''),q:'Is this correction right / when do I use this?'})}<div class="sm" style="margin-top:4px">${esc(m.why)}</div>${m.teacher_note?`<div class="sm mut" style="margin-top:4px">📒 Your teacher noted: ${esc(m.teacher_note)}</div>`:''}</div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
    ${(c.targets||[]).length?`<p class="sm">${c.targets.map(tg=>`${tg.used_correctly?'✅':'❌'} <span class="ko">${esc(tg.ko)}</span>${tg.comment?' – '+esc(tg.comment):''}`).join('<br>')}</p>`:''}
    ${(c.new_items||[]).length?`<p class="sm">New weak spots found: ${c.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span>`).join(' ')} <button id="addNew">Add to my notes</button></p>`:''}<p class="sm mut" id="chk">${note||''}</p><div class="row"><button id="again">Try another</button></div>`;
   const sc=$('#sayC');if(sc)sc.onclick=e=>speak(corrected,e.currentTarget);
@@ -877,7 +887,7 @@ function toast(msg,label,fn){let t=$('#toast');if(!t){t=document.createElement('
 
 /* ---------- card tools (edit / new examples / I know this) ---------- */
 function cardTools(it,onChange){return {
- html:`<div class="tools row sm"><button data-t="edit">✏️ Edit</button><button data-t="regen">🔄 New examples</button><button data-t="known">🙈 I know this</button></div><div class="editBox" hidden></div>`,
+ html:`<div class="tools row sm"><button data-t="edit">✏️ Edit</button><button data-t="regen">🔄 New examples</button><button data-t="known">🙈 I know this</button>${askBtn({ko:it.ko,en:it.en,ctx:it.note||''})}</div><div class="editBox" hidden></div>`,
  wire(root){root.querySelector('.tools').onclick=async e=>{const b=e.target.closest('button[data-t]');if(!b)return;const t=b.dataset.t;
   if(t==='known'){it.known=true;saveItem(it);toast(`“${it.ko}” won’t come up in sessions.`,'Undo',()=>{delete it.known;saveItem(it)});onChange('next');return}
   if(t==='regen'){b.disabled=true;b.textContent='Writing…';const old=it.examples;it.examples=[];await fillExamples([it]);if(!(it.examples&&it.examples.length)){it.examples=old;toast('Couldn’t write new examples. Try again.')}saveItem(it);onChange('redraw');return}
@@ -894,14 +904,15 @@ function audioParent(s){if(s.parent&&lessonFiles().some(d=>d.title===s.parent))r
  if(!best){const ws=String(s.title).toLowerCase().split(/[^a-z가-힣0-9]+/).filter(w=>w.length>2&&!/^(audio|mp3|m4a|wav|recording|track)$/.test(w));best=all.find(d=>ws.some(w=>String(d.title).toLowerCase().includes(w)))}
  return best?best.title:(all[all.length-1]||{}).title||''}
 function srcOf(i){const t=String(i.source||'').replace(/ \(audio\)$/,'');const s=(S.cfg.sources||[]).find(x=>x.title===t);return s&&isAudio(s.mimeType)?(audioParent(s)||t):t}
-const scopeOf=i=>{const sc=S.cfg.scope;if(!sc)return true;return srcOf(i)===sc};
+const scopeOf=i=>{const sc=tempScope||S.cfg.scope;if(!sc)return true;return srcOf(i)===sc};
 // A lesson topic for prompts: the chosen file, or one of the lesson files (recent ones more often)
 function lessonTopic(pref){const files=lessonFiles().filter(f=>active().some(i=>srcOf(i)===f.title));
  let f=pref&&files.find(x=>x.title===pref)||(S.cfg.scope&&files.find(x=>x.title===S.cfg.scope));
  if(!f&&files.length){const ranked=[...files].sort((a,b)=>Math.max(0,...active().filter(i=>srcOf(i)===b.title).map(i=>i.added||0))-Math.max(0,...active().filter(i=>srcOf(i)===a.title).map(i=>i.added||0)));f=ranked[Math.floor(Math.random()*Math.min(3,ranked.length))]}
  if(!f)return null;const its=active().filter(i=>srcOf(i)===f.title).sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(b.added||0)-(a.added||0)).slice(0,35);
  return {title:f.title,role:roleOf(f),about:f.about||'',items:its}}
-const topicText=t=>t?`LESSON TOPIC: build this around the learner's lesson file "${t.title}"${t.about?` (${t.about})`:''}. Work out the lesson's theme from its content and stay on that theme; do not invent an unrelated topic. Its content includes: ${t.items.map(i=>i.ko+(i.en?' ('+i.en+')':'')).join('; ')}.`:''
+function weakTopic(){const ids=CV.weak||[];let its=ids.map(id=>S.items[id]).filter(Boolean);if(!its.length)its=focus(5);return {title:'Your weakest cards',weak:true,items:its}}
+const topicText=t=>t&&t.weak?`PRACTICE TARGETS: these are words/grammar the learner keeps getting wrong: ${t.items.map(i=>i.ko+(i.en?' ('+i.en+')':'')).join('; ')}. Choose an everyday situation where they naturally need ALL of them, and make the goals one per item, in a natural order (e.g. "Use 주말 to say what you did"). Give the learner chances to use each one.`:t?`LESSON TOPIC: build this around the learner's lesson file "${t.title}"${t.about?` (${t.about})`:''}. Work out the lesson's theme from its content and stay on that theme; do not invent an unrelated topic. Its content includes: ${t.items.map(i=>i.ko+(i.en?' ('+i.en+')':'')).join('; ')}.`:''
 function scopeSelectHTML(){const L=lessonFiles().map(s=>s.title);const all=(S.cfg.sources||[]).map(s=>s.title);const extra=[...new Set(list().map(i=>i.source).filter(x=>x&&!all.includes(x)&&!all.some(t=>x===t+' (audio)')&&x!=='manual'))];
  const opts=[['','All my notes'],...L.map(t=>[t,t]),...extra.map(t=>[t,t==='pasted'?'Pasted notes':t==='writing correction'?'From my writing':t])];
  return `<label class="sm mut" for="scopeSel">Study from</label><select id="scopeSel">${opts.map(([v,l])=>`<option value="${esc(v)}"${(S.cfg.scope||'')===v?' selected':''}>${esc(l)}</option>`).join('')}</select>`}
@@ -940,16 +951,16 @@ function showSummary(rec){show('summary');const el=$('#summary');const pts=rec.s
  ${cats.length?`<li><b>Writing mistakes:</b> ${cats.map(esc).join(', ')}. Try “Practise this” under Your common mistakes.</li>`:''}
  ${missIt.length?`<li><b>Didn’t stick yet:</b> ${missIt.map(m=>`<span class="pill ko">${esc(m)}</span>`).join(' ')} These come back in your next review.</li>`:''}
  ${!(low&&low[1]<80)&&!cats.length&&!missIt.length?'<li>Nothing major. Try a longer session or a conversation to stretch yourself.</li>':''}</ul>
- <div class="row" style="margin-top:16px"><button class="p" id="sumDone">Done</button><button id="sumConvo">💬 Practise in a conversation</button></div></div>`;
- $('#sumDone').onclick=()=>show('home');$('#sumConvo').onclick=()=>openConvo()}
+ <div class="row" style="margin-top:16px"><button class="p" id="sumDone">Done</button><button id="sumConvo">💬 Practise what I missed in a conversation</button></div></div>`;
+ $('#sumDone').onclick=()=>show('home');$('#sumConvo').onclick=()=>{const its=(rec.misses||[]).map(k=>list().find(i=>i.ko===k)).filter(Boolean);practiseWeakConvo(its.length?its.slice(0,5):null)}}
 
 /* ---------- resume an interrupted session ---------- */
 function addPts(part,e,p){const s=S.sess;if(!s)return;s.score=s.score||{};const x=s.score[part]=s.score[part]||{e:0,p:0};x.e+=Math.max(0,Math.min(p,e));x.p+=p;saveResume()}
 function scoreOf(sc){const parts=Object.entries(sc||{}).filter(([,v])=>v.p>0).map(([k,v])=>[k,v.e/v.p]);if(!parts.length)return null;const pct=parts.reduce((a,[,v])=>a+v,0)/parts.length;return {pts:Math.round(pct*100),parts}}
-function saveResume(){const s=S.sess;if(!s)return;try{localStorage.setItem('kc_resume_'+(S.user&&S.user.sub),JSON.stringify({min:s.min,plan:s.plan,i:s.i,start:s.start,log:s.log,focus:s.focus.map(i=>i.id),practice:s.practice||null,topic:s.topic?s.topic.title:null,cache:s.cache||{},draft:s.draft||'',score:s.score||{},mist:s.mist||[],left:s.paused?s.left:Math.max(0,(s.stepEnd||Date.now())-Date.now()),pausedTotal:s.pausedTotal||0,t:Date.now()}))}catch{}}
+function saveResume(){const s=S.sess;if(!s)return;try{localStorage.setItem('kc_resume_'+(S.user&&S.user.sub),JSON.stringify({min:s.min,plan:s.plan,i:s.i,start:s.start,log:s.log,focus:s.focus.map(i=>i.id),practice:s.practice||null,topic:s.topic?s.topic.title:null,scopeTitle:s.scopeTitle||null,cache:s.cache||{},draft:s.draft||'',score:s.score||{},mist:s.mist||[],left:s.paused?s.left:Math.max(0,(s.stepEnd||Date.now())-Date.now()),pausedTotal:s.pausedTotal||0,t:Date.now()}))}catch{}}
 function clearResume(){try{localStorage.removeItem('kc_resume_'+(S.user&&S.user.sub))}catch{}}
 function getResume(){try{const r=JSON.parse(localStorage.getItem('kc_resume_'+(S.user&&S.user.sub))||'null');if(r&&Date.now()-r.t<12*36e5)return r}catch{}return null}
-function resumeSession(auto){const r=getResume();if(!r)return;S.sess={min:r.min,plan:r.plan,i:r.i,start:r.start,log:r.log||{misses:[],hits:[]},focus:r.focus.map(id=>S.items[id]).filter(Boolean),practice:r.practice,topic:r.topic?lessonTopic(r.topic):null,cache:r.cache||{},draft:r.draft||'',score:r.score||{},mist:r.mist||[],left:r.left,pausedTotal:(r.pausedTotal||0)+(Date.now()-r.t)};if(!S.sess.focus.length)S.sess.focus=focus(5);show('session');runStep();if(auto){pauseSession();toast('Picked up where you left off. Tap Resume when you’re ready.')}}
+function resumeSession(auto){const r=getResume();if(!r)return;tempScope=r.scopeTitle||null;S.sess={min:r.min,plan:r.plan,i:r.i,start:r.start,log:r.log||{misses:[],hits:[]},focus:r.focus.map(id=>S.items[id]).filter(Boolean),practice:r.practice,scopeTitle:r.scopeTitle,topic:r.topic?lessonTopic(r.topic):null,cache:r.cache||{},draft:r.draft||'',score:r.score||{},mist:r.mist||[],left:r.left,pausedTotal:(r.pausedTotal||0)+(Date.now()-r.t)};if(!S.sess.focus.length)S.sess.focus=focus(5);show('session');runStep();if(auto){pauseSession();toast('Picked up where you left off. Tap Resume when you’re ready.')}}
 
 /* ---------- weekly summary for the teacher ---------- */
 function weeklyText(){const since=Date.now()-7*DAY;const hs=S.history.filter(h=>h.date>=since);const mins=hs.reduce((a,h)=>a+(h.minutes||0),0);
@@ -963,6 +974,7 @@ function weeklyText(){const since=Date.now()-7*DAY;const hs=S.history.filter(h=>
  if(top.length){t+=`\nMistakes that came up most in my writing:\n`+top.map(([c,a])=>`• ${CAT_LABEL[c]||c} (${a.length}×), e.g. ${a[a.length-1].o} → ${a[a.length-1].f}`).join('\n')+'\n'}
  if(topMiss.length)t+=`\nThings I kept getting wrong:\n`+topMiss.map(([k,n])=>`• ${k}${n>1?` (${n}×)`:''}`).join('\n')+'\n';
  if(note)t+=`\nWhat still feels hard:\n${note}\n`;
+ const aq=asks().filter(x=>!x.done);if(aq.length)t+=`\nQuestions for you:\n`+aq.map(x=>`• ${x.q||'Can you explain'}${x.ko?` ${x.ko}`:''}${x.en?` (${x.en})`:''}${x.ctx?`: ${x.ctx}`:''}`).join('\n')+'\n';
  if(!hs.length)t+='\nNo study sessions recorded this week yet.\n';
  return t}
 function openWeekly(){let d=$('#weekDlg');if(!d){d=document.createElement('dialog');d.id='weekDlg';document.body.appendChild(d)}
@@ -1012,7 +1024,7 @@ function localMeaning(w){const strip=k=>String(k||'').replace(/^[A-Za-z/]+\s*-\s
  return it&&it.en?{base:it.ko,en:it.en,note:it.note?'📒 '+it.note:'From your study notes'}:null}
 async function showWord(w,ctxText,x,y,quiet){let p=$('#wpop');if(!p){p=document.createElement('div');p.id='wpop';document.body.appendChild(p)}
  const key=w+'|'+(ctxText||'').slice(0,60);const known=dictCache[key]||dictCache[w]||localMeaning(w);
- p.innerHTML=`<div class="row" style="justify-content:space-between;gap:8px"><b class="ko" style="font-size:22px">${esc(w)}</b><button data-w="x" aria-label="Close" style="min-height:32px;padding:2px 10px">✕</button></div><div class="wmean sm">${known?`<b>${esc(known.base||w)}</b> · ${esc(known.en)}${known.note?`<div class="mut">${esc(known.note)}</div>`:''}`:'<span class="mut">Looking up…</span>'}</div><div class="row sm" style="margin-top:8px;gap:6px"><button data-w="say">▶</button><a href="https://korean.dict.naver.com/koendict/#/search?query=${encodeURIComponent(known&&known.base||w)}" target="_blank" rel="noopener">Naver ↗</a><button data-w="add"${known?'':' disabled'}>+ Add to my notes</button></div>`;
+ p.innerHTML=`<div class="row" style="justify-content:space-between;gap:8px"><b class="ko" style="font-size:22px">${esc(w)}</b><button data-w="x" aria-label="Close" style="min-height:32px;padding:2px 10px">✕</button></div><div class="wmean sm">${known?`<b>${esc(known.base||w)}</b> · ${esc(known.en)}${known.note?`<div class="mut">${esc(known.note)}</div>`:''}`:'<span class="mut">Looking up…</span>'}</div><div class="row sm" style="margin-top:8px;gap:6px"><button data-w="say">▶</button><a href="https://korean.dict.naver.com/koendict/#/search?query=${encodeURIComponent(known&&known.base||w)}" target="_blank" rel="noopener">Naver ↗</a><button data-w="add"${known?'':' disabled'}>+ Add to my notes</button>${askBtn({ko:w,en:known?known.en:'',ctx:(ctxText||'').slice(0,150)})}</div>`;
  p.hidden=false;const vw=innerWidth,pw=Math.min(320,vw-20);p.style.width=pw+'px';p.style.left=Math.max(10,Math.min(x-pw/2,vw-pw-10))+'px';p.style.top=(y+18+window.scrollY)+'px';
  p.onclick=e=>{const b=e.target.closest('[data-w]');if(!b)return;const a=b.dataset.w;if(a==='x')closePop();if(a==='say')speak(w,b);
   if(a==='add'){const k=dictCache[key]||dictCache[w];if(!k)return;const n=addItems([{type:'vocab',ko:k.base||w,en:k.en,note:k.note||'',example:ctxText&&ctxText.length<150?ctxText:''}],'tapped words');b.disabled=true;b.textContent=n?'Added ✓':'Already in your notes'}};
@@ -1061,7 +1073,8 @@ addEventListener('offline',()=>status('You’re offline. Flashcards and listenin
 
 /* ---------- conversation mode ---------- */
 function convoTopics(){const fs=lessonFiles().map(f=>({id:'f:'+f.title,title:f.title,t:(roleOf(f)==='focus'?'📒 ':'📚 ')+f.title,d:`${active().filter(i=>srcOf(i)===f.title).length} study items${(S.cfg.sources||[]).some(a=>isAudio(a.mimeType)&&audioParent(a)===f.title)?' · includes audio':''}`})).filter(x=>!x.d.startsWith('0 '));
- return fs.length?[{id:'mix',t:'🎲 Mix of my recent lessons',d:'A topic from one of your latest lessons'},...fs]:[]}
+ const wk=focus(5).filter(i=>weakScore(i)>0);const weak=wk.length?[{id:'weak',t:'💪 My weakest cards',d:wk.slice(0,4).map(i=>i.ko).join(', ')}]:[];
+ return fs.length||weak.length?[...weak,...(fs.length?[{id:'mix',t:'🎲 Mix of my recent lessons',d:'A topic from one of your latest lessons'}]:[]),...fs]:[]}
 const CV={on:false,mode:'structured',scen:null,custom:'',fix:'live',level:'polite',turns:[],setup:null,busy:false,start:0,log:[]};
 const CV_SHAPE='{"understood_en":"what the learner meant by their last message, in English","reply_ko":"your next line in Korean (1-3 short sentences)","reply_en":"English translation","correction":{"original":"the learner\'s wrong part, or empty","fixed":"corrected Korean","natural":"a more natural way to say their whole message, or empty","why":"short English explanation","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other"},"goals_done":[1],"hint_ko":"a short idea of what the learner could say next, in simple Korean","hint_en":"its English","words":[{"w":"each word in reply_ko as written","base":"dictionary form","en":"meaning here"}]}';
 function cvBrief(){const st=CV.setup||{};const speech=CV.level==='casual'?'casual 반말 (as close friends)':'polite 해요체';const done=CV.done||[];
@@ -1077,8 +1090,8 @@ Stay in character and in the scene. Work on the CURRENT STAGE: respond as your c
 :`FREE CONVERSATION: the learner chose the topic by starting the chat. Stay on whatever THEY are talking about and let them steer. React like a real friend: show interest, share a little about yourself when natural, and ask about details of what they said. goals_done = [].`}
 Where it fits naturally (never forced), use some of these words/grammar the learner is studying: ${focus(6).map(i=>i.ko).join(', ')||'none'}.`}
 function cvHistory(){return CV.turns.slice(-30).map(t=>(t.who==='me'?'LEARNER: ':'YOU: ')+t.ko+(t.who==='me'&&t.meant?`   [meaning: ${t.meant}]`:'')).join('\n')}
-function saveCV(){if(!S.user)return;try{const k='kc_cv_'+S.user.sub;if(!CV.on||!CV.turns){localStorage.removeItem(k);return}localStorage.setItem(k,JSON.stringify({mode:CV.mode,scen:CV.scen,fix:CV.fix,level:CV.level,setup:CV.setup,topic:CV.topic?CV.topic.title:null,turns:CV.turns,done:CV.done,log:CV.log,start:CV.start,hint:CV.hint,t:Date.now()}))}catch{}}
-function restoreCV(){try{const r=JSON.parse(localStorage.getItem('kc_cv_'+S.user.sub)||'null');if(!r||Date.now()-r.t>12*36e5)return;Object.assign(CV,r,{on:true,busy:false,topic:r.topic?lessonTopic(r.topic):null});show('convo');drawConvo();toast('Picked up your conversation where you left off.')}catch{}}
+function saveCV(){if(!S.user)return;try{const k='kc_cv_'+S.user.sub;if(!CV.on||!CV.turns){localStorage.removeItem(k);return}localStorage.setItem(k,JSON.stringify({weak:CV.weak,mode:CV.mode,scen:CV.scen,fix:CV.fix,level:CV.level,setup:CV.setup,topic:CV.topic?CV.topic.title:null,turns:CV.turns,done:CV.done,log:CV.log,start:CV.start,hint:CV.hint,t:Date.now()}))}catch{}}
+function restoreCV(){try{const r=JSON.parse(localStorage.getItem('kc_cv_'+S.user.sub)||'null');if(!r||Date.now()-r.t>12*36e5)return;Object.assign(CV,r,{on:true,busy:false,topic:r.topic==='Your weakest cards'?weakTopic():r.topic?lessonTopic(r.topic):null});show('convo');drawConvo();toast('Picked up your conversation where you left off.')}catch{}}
 function openConvo(){if(CV.on&&CV.turns.length){show('convo');drawConvo();return}show('convo');drawConvoSetup()}
 function drawConvoSetup(){const el=$('#convo');
  el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">💬 Conversation practice</h2><button id="cvClose">✕ Close</button></div>
@@ -1097,7 +1110,7 @@ function drawConvoSetup(){const el=$('#convo');
 async function startConvo(){CV.fix=$('#cvFix').value;CV.level=$('#cvLvl').value;CV.scen=CV.scen||'mix';
  if(CV.mode==='free'){CV.setup={};CV.topic=null;CV.on=true;CV.start=Date.now();CV.log=[];CV.done=[];CV.hint=null;CV.turns=[];saveCV();drawConvo();setTimeout(()=>$('#cvIn')&&$('#cvIn').focus(),50);return}
  if(!convoTopics().length){$('#cvMsg').textContent='Link and sync your lesson files first.';return}
- const tp=lessonTopic(CV.scen.startsWith('f:')?CV.scen.slice(2):null);if(!tp){$('#cvMsg').textContent='No study items in that file yet. Sync it under Sources.';return}CV.topic=tp;
+ const tp=CV.scen==='weak'?weakTopic():lessonTopic(CV.scen.startsWith('f:')?CV.scen.slice(2):null);if(!tp){$('#cvMsg').textContent='No study items in that file yet. Sync it under Sources.';return}CV.topic=tp;
  $('#cvStart').disabled=true;$('#cvMsg').textContent='Setting the scene…';
  const want=(CV.mode==='free'?`a free, natural conversation on the theme of this lesson (the learner can steer it). scene, roles and goals can be empty`:`a realistic everyday role-play situation on the theme of this lesson, where the learner naturally needs its words and grammar`)+`.\n${topicText(tp)}`;
  try{CV.setup=await ask(`Set up a Korean speaking practice for ${want}. Speech level: ${CV.level==='casual'?'반말':'해요체'}. Give a one-sentence scene description in English, the AI's role and the learner's role (English), the key details of the scene to keep consistent (names, prices, places, times), ${CV.mode==='free'?'no goals':'3-4 short, concrete goals for the learner in the order they happen in the scene (English, e.g. "Ask how much it costs")'}, 6 useful Korean phrases for the learner with English, and the AI's natural opening line in Korean (1-2 short sentences, ending with a question).`,'{"scene":"","details":"","ai_role":"","user_role":"","goals":[""],"phrases":[{"ko":"","en":""}],"opening_ko":"","opening_en":"","words":[{"w":"each word of opening_ko as written","base":"","en":""}]}',{temp:0.6});for(const w of CV.setup.words||[]){const k=String(w.w||'').replace(/[^가-힣]/g,'');if(k&&w.en)dictCache[k]={base:w.base||k,en:w.en,note:''}}}
@@ -1105,7 +1118,7 @@ async function startConvo(){CV.fix=$('#cvFix').value;CV.level=$('#cvLvl').value;
  CV.on=true;CV.start=Date.now();CV.log=[];CV.done=[];setTimeout(saveCV,0);CV.turns=[{who:'ai',ko:CV.setup.opening_ko||'안녕하세요!',en:CV.setup.opening_en||''}];drawConvo();speak(CV.turns[0].ko)}
 function bubble(t,i){if(t.who==='ai')return `<div class="bub ai"><div class="ko">${esc(t.ko)}</div><div class="row sm" style="gap:6px;margin-top:4px"><button data-c="say" data-i="${i}">▶</button><button data-c="en" data-i="${i}">EN</button></div><div class="sm mut en" hidden>${esc(t.en)}</div></div>`;
  const c=t.corr;const show=c&&CV.fix==='live'&&(c.original||c.natural);
- return `<div class="bub me"><div class="ko">${esc(t.ko)}</div>${t.meant?`<div class="meant">“${esc(t.meant)}”</div>`:''}${show?`<div class="fix sm">${c.original?`✏️ <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b>`:''}${c.natural?`<div>💡 More natural: <span class="ko">${esc(c.natural)}</span></div>`:''}${c.why?`<div class="mut">${esc(c.why)}</div>`:''}</div>`:''}</div>`}
+ return `<div class="bub me"><div class="ko">${esc(t.ko)}</div>${t.meant?`<div class="meant">“${esc(t.meant)}”</div>`:''}${show?`<div class="fix sm">${c.original?`✏️ <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b>`:''}${c.natural?`<div>💡 More natural: <span class="ko">${esc(c.natural)}</span></div>`:''}${c.why?`<div class="mut">${esc(c.why)}</div>`:''}${askBtn({ko:c.fixed||c.natural,ctx:'I said '+t.ko+'. '+(c.why||''),q:'Is this right?'})}</div>`:''}</div>`}
 function drawConvo(){const st=CV.setup||{};const el=$('#convo');
  el.innerHTML=`<div class="cvtop"><div><b>${CV.mode==='structured'?'🎭 Role-play':'🌊 Free conversation'}</b>${CV.topic?` <span class="sm mut">· ${esc(CV.topic.title)}</span>`:''}${st.scene?`<div class="sm mut">${esc(st.scene)}${st.user_role?` You: ${esc(st.user_role)}.`:''}</div>`:''}</div><button id="cvEnd">Finish & review</button></div>
  ${(st.goals||[]).filter(Boolean).length?`<div class="goals sm">${st.goals.map((g,i)=>`<span class="${(CV.done||[]).includes(i+1)?'ok':''}">${(CV.done||[]).includes(i+1)?'✅':'⬜'} ${esc(g)}</span>`).join('')}</div>`:''}
@@ -1161,7 +1174,7 @@ Give honest, encouraging feedback: what they did well, the most important correc
  el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">Conversation review · ${'★'.repeat(Math.max(1,Math.min(5,+r.score||3)))}</h2><button id="cvClose">✕ Close</button></div><div class="card">
  <p>${esc(r.summary)}</p>${tot?`<p class="sm">Goals completed: <b>${done} of ${tot}</b></p>`:''}
  ${(r.did_well||[]).filter(Boolean).length?`<p class="sm"><b>What you did well:</b> ${r.did_well.map(esc).join(' · ')}</p>`:''}
- <h3 style="margin-top:14px">Corrections</h3>${(r.corrections||[]).map(c=>`<div class="mist"><span class="pill">${esc(c.category||'')}</span> <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b><div class="sm" style="margin-top:4px">${esc(c.why)}</div></div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
+ <h3 style="margin-top:14px">Corrections</h3>${(r.corrections||[]).map(c=>`<div class="mist"><span class="pill">${esc(c.category||'')}</span> <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b> ${askBtn({ko:c.fixed,ctx:'I said '+c.original+'. '+(c.why||''),q:'Is this correction right?'})}<div class="sm" style="margin-top:4px">${esc(c.why)}</div></div>`).join('')||'<p>No mistakes found. 잘했어요!</p>'}
  ${(r.better_phrases||[]).length?`<h3 style="margin-top:14px">Try saying it like this</h3>${r.better_phrases.map(x=>exHTML({ko:x.ko,en:x.en},true)).join('')}`:''}
  ${(r.new_items||[]).length?`<h3 style="margin-top:14px">Worth adding to your notes</h3><p>${r.new_items.map(n=>`<span class="pill ko">${esc(n.ko)}</span> <span class="sm mut">${esc(n.en)}</span>`).join('<br>')}</p><button id="cvAdd">Add these to my notes</button>`:''}
  <details class="sm" style="margin-top:14px"><summary>Full conversation</summary>${CV.turns.map(t=>`<div style="margin:4px 0"><b>${t.who==='me'?'You':'Partner'}:</b> <span class="ko">${esc(t.ko)}</span></div>`).join('')}</details>
@@ -1169,6 +1182,87 @@ Give honest, encouraging feedback: what they did well, the most important correc
  el.onclick=e=>{const b=e.target.closest('[data-ex]');if(b)speak(b.dataset.ex,b)};
  $('#cvClose').onclick=()=>show('home');$('#cvAgain').onclick=()=>{CV.turns=[];drawConvoSetup()};
  const a=$('#cvAdd');if(a)a.onclick=()=>{a.disabled=true;a.textContent=`Added ${addItems(r.new_items,'conversation')} new items`}}
+
+/* ---------- questions for my teacher ---------- */
+function asks(){const st=stats();st.ask=st.ask||[];return st.ask}
+function addAsk(o){const a=asks();const ko=String(o.ko||'').slice(0,200);if(a.some(x=>!x.done&&x.ko===ko&&x.q===(o.q||'')))return false;
+ a.push({id:newId(),t:Date.now(),ko,en:String(o.en||'').slice(0,300),ctx:String(o.ctx||'').slice(0,300),q:String(o.q||'').slice(0,300),done:false});Store.dirty();return true}
+const askBtn=o=>`<button class="askT sm" data-ask="${esc(JSON.stringify(o))}">❓ Ask teacher</button>`;
+document.addEventListener('click',e=>{const b=e.target.closest('[data-ask]');if(!b)return;e.stopPropagation();let o={};try{o=JSON.parse(b.dataset.ask)}catch{}
+ const ok=addAsk(o);b.textContent=ok?'✓ Saved for your teacher':'Already on your list';b.disabled=true;renderAskBadge()},true);
+function renderAskBadge(){const n=asks().filter(x=>!x.done).length;const b=$('#classBtn');if(b)b.innerHTML=`🏫 Before class${n?` <span class="badge">${n} ❓</span>`:''}`}
+function askListHTML(){const open=asks().filter(x=>!x.done);
+ return `${open.length?open.map(x=>`<div class="askrow"><div><span class="ko">${esc(x.ko)}</span>${x.en?` <span class="sm mut">${esc(x.en)}</span>`:''}${x.q?`<div class="sm">${esc(x.q)}</div>`:''}${x.ctx?`<div class="sm mut">${esc(x.ctx)}</div>`:''}</div><div class="row"><button class="sm" data-askdone="${x.id}">✓ Answered</button></div></div>`).join(''):'<p class="sm mut">Nothing yet. Tap ❓ Ask teacher on any card, correction or word, or add one below.</p>'}
+ <div class="row" style="margin-top:8px"><input id="askNew" placeholder="Add a question, e.g. When do I use 은 vs 는?" style="flex:1 1 240px"><button id="askAdd">Add</button></div>`}
+function wireAskList(root,redraw){root.querySelectorAll('[data-askdone]').forEach(b=>b.onclick=()=>{const x=asks().find(a=>a.id===b.dataset.askdone);if(x){x.done=true;x.doneAt=Date.now();Store.dirty()}redraw()});
+ const add=root.querySelector('#askAdd');if(add)add.onclick=()=>{const v=root.querySelector('#askNew').value.trim();if(!v)return;addAsk({ko:'',q:v});redraw()}}
+
+/* ---------- before class ---------- */
+let tempScope=null;
+function latestLesson(){const L=lessonFiles().filter(f=>roleOf(f)==='lesson'&&active().some(i=>srcOf(i)===f.title));return L[L.length-1]||lessonFiles()[0]||null}
+async function openClass(title){show('class');const el=$('#class');const files=lessonFiles();const f=files.find(x=>x.title===title)||latestLesson();
+ const draw=(body)=>{el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">🏫 Before class</h2><button id="clClose">✕ Close</button></div>
+ <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Recap of your last lesson</h3>${files.length>1?`<select id="clFile" style="width:auto">${files.map(x=>`<option${f&&x.title===f.title?' selected':''}>${esc(x.title)}</option>`).join('')}</select>`:''}</div>
+ <div id="clRecap" style="margin-top:10px">${body}</div>
+ <div class="row" style="margin-top:12px"><button class="p" id="clQuick"${f?'':' disabled'}>⚡ 5-minute quick-fire on this lesson</button></div></div>
+ <div class="card" style="margin-top:16px"><h3>Questions for my teacher</h3><div id="clAsk">${askListHTML()}</div></div>`;
+  $('#clClose').onclick=()=>show('home');const fs=$('#clFile');if(fs)fs.onchange=()=>openClass(fs.value);
+  $('#clQuick').onclick=()=>{if(!f)return;tempScope=f.title;const ok=active().length;if(!ok){tempScope=null;toast('No study items in that file yet.');return}
+   S.sess={min:5,plan:[['review',3],['speaking',2]],i:0,start:Date.now(),log:{misses:[],hits:[]},focus:focus(4),topic:lessonTopic(f.title),scopeTitle:f.title};show('session');runStep()};
+  const redrawAsk=()=>{$('#clAsk').innerHTML=askListHTML();wireAskList($('#clAsk'),redrawAsk);renderAskBadge()};wireAskList($('#clAsk'),redrawAsk);
+  el.querySelectorAll('[data-ex]').forEach(b=>b.onclick=()=>speak(b.dataset.ex,b))};
+ if(!f){draw('<p class="mut">Link and sync your lesson files under Sources first.</p>');return}
+ const its=list().filter(i=>srcOf(i)===f.title);const st=stats();st.recap=st.recap||{};const key=f.title+'#'+its.length;
+ const show2=r=>draw(`<p>${esc(r.summary)}</p>${(r.points||[]).map(x=>`<div class="sent"><b>${esc(x.title)}</b><div class="sm">${esc(x.explain)}</div>${x.example?exHTML({ko:x.example,en:x.example_en||''},true):''}</div>`).join('')}`);
+ if(st.recap[key]){show2(st.recap[key]);return}
+ draw(loadingHTML('Pulling together the key points…'));
+ try{const r=await ask(`Make a short pre-class recap of this Korean lesson for the learner: what the lesson was about and its 5-8 most important points (grammar, vocabulary groups, expressions, pronunciation), each with a one-line explanation in simple English and one short natural example sentence with its English.
+Lesson file: "${f.title}"${f.about?` (${f.about})`:''}. Its content:
+${its.slice(0,60).map(itemLine).join('\n')}`,'{"summary":"1-2 sentences: what the lesson covered","points":[{"title":"","explain":"","example":"","example_en":""}]}',{temp:0.3});
+  for(const k of Object.keys(st.recap))if(k.startsWith(f.title+'#'))delete st.recap[k];st.recap[key]=r;Store.dirty();if(!$('#class').hidden)show2(r)}
+ catch(e){draw(`<p class="err">${esc(e.message)}</p>`)}}
+
+/* ---------- listen & type ---------- */
+const DT={list:[],i:0,score:0,done:0,results:[]};
+function dictSentences(){const pool=active().filter(i=>(i.examples||[]).length||i.example).sort((a,b)=>weakScore(b)-weakScore(a));const out=[];
+ for(const it of pool){const ex=(it.examples||[]).map(x=>({ko:x.ko,en:x.en}));if(it.example&&/[가-힣]/.test(it.example))ex.push({ko:it.example.replace(/[A-Za-z][^가-힣]*$/,'').trim(),en:''});
+  const pick=ex.filter(x=>x.ko&&!turns(x.ko)&&x.ko.length<=60)[0];if(pick)out.push({...pick,it});if(out.length>=10)break}
+ return out}
+function openDict(){const L=dictSentences();if(!L.length){toast('Your cards need example sentences first. Do a review session and they’ll fill in.');fillAllExamples(24);return}
+ Object.assign(DT,{list:L,i:0,score:0,done:0,results:[]});show('dict');drawDict();setTimeout(()=>speak(DT.list[0].ko),300)}
+function charDiff(a,b){// LCS on letters (spaces ignored): marks which letters of the answer were missed
+ const A=[...a.replace(/\s/g,'')],B=[...b.replace(/\s/g,'')];const n=A.length,m=B.length;const d=Array.from({length:n+1},()=>new Uint16Array(m+1));
+ for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)d[i][j]=A[i]===B[j]?d[i+1][j+1]+1:Math.max(d[i+1][j],d[i][j+1]);
+ const ok=new Set();let i=0,j=0;while(i<n&&j<m){if(A[i]===B[j]){ok.add(j);i++;j++}else if(d[i+1][j]>=d[i][j+1])i++;else j++}
+ let k=0;const html=[...b].map(ch=>{if(/\s/.test(ch))return ch;const good=ok.has(k++);return good?esc(ch):`<u class="miss">${esc(ch)}</u>`}).join('');
+ return {sim:m?d[0][0]/Math.max(n,m):1,html}}
+function drawDict(){const el=$('#dict');const x=DT.list[DT.i];
+ if(!x){const pct=DT.done?Math.round(DT.score/DT.done*100):0;const s=stats();s.dict=s.dict||[];s.dict.push({t:Date.now(),pct});s.dict=s.dict.slice(-30);
+  S.history.push({id:newId(),date:Date.now(),minutes:Math.max(1,Math.round(DT.done*0.6)),planned:0,misses:DT.results.filter(r=>r.sim<.8).map(r=>r.ko),hits:DT.results.filter(r=>r.sim>=.8).length,kind:'dictation',score:pct});Store.dirty();
+  el.innerHTML=`<div class="card sumcard"><p class="sm mut" style="margin:0">Listen & type</p><div class="bigpts"><b>${pct}</b><span>/ 100</span></div><h3>${pct>=85?'귀가 좋아요! Great ear.':pct>=60?'좋아요! Getting there.':'수고했어요. Listening takes time: keep going.'}</h3>
+  <div style="text-align:left">${DT.results.map(r=>`<div class="sent"><div class="ko">${r.html}</div><div class="sm mut">You typed: <span class="ko">${esc(r.typed||'—')}</span> · ${Math.round(r.sim*100)}%</div></div>`).join('')}</div>
+  <div class="row" style="margin-top:14px;justify-content:center"><button class="p" id="dtAgain">Again</button><button id="dtClose">Done</button></div></div>`;
+  $('#dtAgain').onclick=openDict;$('#dtClose').onclick=()=>show('home');return}
+ el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">✍️ Listen & type</h2><button id="dtExit">✕ Close</button></div>
+ <div class="card" style="text-align:center"><p class="sm mut">${DT.i+1} of ${DT.list.length} · listen, then type exactly what you hear</p>
+ <div class="row" style="justify-content:center"><button class="p" id="dtPlay" style="font-size:20px">▶ Play</button><button id="dtSlow">🐢 Slow</button><button id="dtHint">Hint (English)</button></div>
+ <p class="sm mut" id="dtHintT" hidden>${esc(x.en||'(no English for this one)')}</p>
+ <textarea id="dtIn" class="ko" rows="2" style="margin-top:14px;font-size:20px;min-height:70px" placeholder="들은 대로 써 보세요…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+ <div class="row" style="justify-content:center;margin-top:10px"><button class="p" id="dtCheck">Check</button><button id="dtSkip">Skip</button></div><div id="dtOut" style="margin-top:12px"></div></div>
+ <p class="sm mut">Spaces don’t count towards your score. <u class="miss">Underlined</u> letters are the ones you missed.</p>`;
+ $('#dtExit').onclick=()=>show('home');$('#dtPlay').onclick=e=>speak(x.ko,e.currentTarget);$('#dtSlow').onclick=e=>speak(x.ko,e.currentTarget,.6);
+ $('#dtHint').onclick=()=>{$('#dtHintT').hidden=false};
+ const next=()=>{DT.i++;drawDict();const nx=DT.list[DT.i];if(nx)setTimeout(()=>{if(DT.list[DT.i]===nx)speak(nx.ko)},250)};
+ $('#dtSkip').onclick=()=>{DT.results.push({ko:x.ko,typed:'',sim:0,html:charDiff('',x.ko).html});DT.done++;next()};
+ const check=()=>{const typed=$('#dtIn').value.trim();if(!typed)return;const r=charDiff(norm(typed),x.ko.replace(/[.,!?~…"'()]/g,''));const sim=r.sim;
+  DT.results.push({ko:x.ko,typed,sim,html:r.html});DT.done++;DT.score+=sim;
+  if(x.it){if(sim<.8){x.it.misses=(x.it.misses||0)+1}else x.it.hits=(x.it.hits||0)+1;saveItem(x.it)}
+  $('#dtOut').innerHTML=`<div class="ko" style="font-size:22px">${r.html}</div><p class="sm">${sim>=.95?'✅ Perfect!':sim>=.8?'👍 Very close.':'Keep practising this one.'} <b>${Math.round(sim*100)}%</b>${x.en?` · <span class="mut">${esc(x.en)}</span>`:''}</p><button class="p" id="dtNext">Next →</button>`;
+  $('#dtCheck').disabled=true;$('#dtNext').onclick=next;$('#dtNext').focus()};
+ $('#dtCheck').onclick=check;$('#dtIn').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#dtCheck').disabled?$('#dtNext')&&$('#dtNext').click():check()}}}
+
+/* ---------- conversation with your weakest cards ---------- */
+function practiseWeakConvo(items){CV.mode='structured';CV.scen='weak';CV.weak=(items&&items.length?items:focus(5)).map(i=>i.id);CV.on=false;CV.turns=[];openConvo()}
 
 /* ---------- start ---------- */
 const configured=CFG.GOOGLE_CLIENT_ID&&!/PASTE/.test(CFG.GOOGLE_CLIENT_ID+CFG.GOOGLE_API_KEY+CFG.GOOGLE_APP_ID);
