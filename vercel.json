@@ -1,6 +1,1 @@
-{
-  "functions": {
-    "api/ai.js": { "maxDuration": 60 },
-    "api/transcribe.js": { "maxDuration": 60 }
-  }
-}
+{"functions": {"api/ai.js": {"maxDuration": 60}, "api/transcribe.js": {"maxDuration": 60}, "api/stt.js": {"maxDuration": 60}}}

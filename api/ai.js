@@ -44,10 +44,13 @@ export default async function handler(req, res) {
   // 3. Ask Gemini, falling back to a lighter model if the main one is busy or over its free limit.
   const temp = Number.isFinite(+body.temperature) && body.temperature !== null ? Math.min(1, Math.max(0, +body.temperature)) : 0.7;
   // The site allows 60 s per request, so give the main model ~38 s, then switch to the faster model.
+  // "fast" requests (quick word lookups) go to the lighter model first with minimal thinking.
+  const fast = !!body.fast;
+  const [first, second] = fast ? [FALLBACK || PRIMARY, PRIMARY] : [PRIMARY, FALLBACK];
   const started = Date.now();
-  let out = await callGemini(PRIMARY, prompt, key, temp, 38000);
-  if (!out.ok && (out.status === 429 || out.status === 404 || out.status >= 500) && FALLBACK && FALLBACK !== PRIMARY) {
-    out = await callGemini(FALLBACK, prompt, key, temp, Math.max(8000, 55000 - (Date.now() - started)));
+  let out = await callGemini(first, prompt, key, temp, fast ? 15000 : 38000, true, fast);
+  if (!out.ok && (out.status === 429 || out.status === 404 || out.status >= 500) && second && second !== first) {
+    out = await callGemini(second, prompt, key, temp, Math.max(8000, 55000 - (Date.now() - started)), true, fast);
   }
   if (!out.ok) {
     const msg = out.status === 429
@@ -58,12 +61,13 @@ export default async function handler(req, res) {
   return res.status(200).json({ text: out.text });
 }
 
-async function callGemini(model, prompt, key, temperature = 0.7, timeoutMs = 50000, lowThinking = true) {
+async function callGemini(model, prompt, key, temperature = 0.7, timeoutMs = 50000, lowThinking = true, fast = false) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const generationConfig = { responseMimeType: "application/json", maxOutputTokens: 8192, temperature };
   // Keep "thinking" short so answers come back quickly (Gemini 3 uses thinkingLevel, 2.x uses thinkingBudget).
-  if (lowThinking) generationConfig.thinkingConfig = /gemini-3/.test(model) ? { thinkingLevel: "low" } : { thinkingBudget: 512 };
+  if (lowThinking) generationConfig.thinkingConfig = /gemini-3/.test(model) ? { thinkingLevel: fast ? "minimal" : "low" } : { thinkingBudget: fast ? 0 : 512 };
+  if (fast) generationConfig.maxOutputTokens = 1024;
   try {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
@@ -78,7 +82,7 @@ async function callGemini(model, prompt, key, temperature = 0.7, timeoutMs = 500
     const j = await r.json().catch(() => ({}));
     if (!r.ok && r.status === 400 && lowThinking && /think/i.test(j?.error?.message || "")) {
       clearTimeout(timer);
-      return callGemini(model, prompt, key, temperature, timeoutMs, false); // model doesn't support the setting
+      return callGemini(model, prompt, key, temperature, timeoutMs, false, fast); // model doesn't support the setting
     }
     if (!r.ok) return { ok: false, status: r.status, error: j?.error?.message };
     const cand = (j.candidates || [])[0];

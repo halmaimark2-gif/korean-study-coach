@@ -223,6 +223,12 @@ nav button[aria-current=true]{background:rgba(255,255,255,.16);opacity:1}
 <p class="ko" id="sKoPrev" style="font-size:20px;margin:6px 0 0">받침 · 읽었어요 · 괜찮아요</p>
 </div>
 <div class="card">
+<h3>Reset</h3>
+<p class="mut sm" style="margin-top:0"><b>Reset progress</b> keeps your notes and linked files but starts every card fresh and clears your history, mistakes and calendar. <b>Reset everything</b> deletes all study items, linked files, history and settings, as if you’d just started. Your Google Drive files themselves are never touched.</p>
+<div class="row"><button id="resetProg">Reset progress</button><button class="r" id="resetAll">Reset everything</button></div>
+<p class="sm mut" id="resetMsg"></p>
+</div>
+<div class="card">
 <h3>Daily reminder</h3>
 <p class="mut sm" style="margin-top:0">Adds a repeating daily event with an alert to your phone or computer calendar, with a link back to this app.</p>
 <div class="row"><input type="time" id="remTime" style="width:auto"><button id="remBtn">Add to my calendar</button></div>
@@ -270,6 +276,10 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .cvbar{display:flex;gap:6px;align-items:flex-end}.cvbar textarea{min-height:48px;flex:1;resize:none;font-size:17px}
 @media (max-width:640px){#chat{max-height:none;overflow:visible}body:has(#convo:not([hidden])) .cvbar{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0}}
 </style>
+<style>
+mark.tg{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:4px;padding:0 2px;box-shadow:inset 0 -2px 0 #e0a800}
+.sn{transition:background .2s;border-radius:6px}.sn.now{background:color-mix(in srgb,var(--blue) 14%,transparent)}
+</style>
 <script src="/config.js"></script>
 <script>
 {
@@ -315,7 +325,8 @@ async function enterApp(u){S.user=u;try{localStorage.setItem('kc_hint',u.email);
  status('Loading your progress…');await Store.load();
  status(list().length?`${list().length} study items · ${due().length} due today`:'Welcome! Start by choosing your notes under Sources.');
  show('home');
- if(S.cfg.autoSync&&S.cfg.sources.length&&Date.now()-(S.cfg.lastSync||0)>6*36e5)syncAll(true)}
+ if(S.cfg.autoSync&&S.cfg.sources.length&&Date.now()-(S.cfg.lastSync||0)>6*36e5)syncAll(true);
+ else setTimeout(()=>{if(S.user&&navigator.onLine)fillAllExamples(24)},6000)}
 async function signIn(other){if(!Auth.tc){status('Google sign-in is still loading…');return}
  $('#signIn').disabled=true;
  let hint='';try{hint=localStorage.getItem('kc_hint')||''}catch{}
@@ -392,14 +403,44 @@ const TTS='speechSynthesis' in window?{
 if(TTS){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 
 /* ---------- speech recognition (Chrome / Edge) ---------- */
-const DICT=(()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;let rec=null,fin=null,st=null;
- return{onFinal(cb){fin=cb},onState(cb){st=cb},
-  start(){return new Promise((res,rej)=>{try{rec=new SR();rec.lang='ko-KR';rec.interimResults=false;rec.continuous=false;
-   rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal&&fin)fin({text:e.results[i][0].transcript})};
-   rec.onstart=()=>{st&&st({state:'listening'});res()};
-   rec.onerror=e=>{st&&st({state:'idle',reason:e.error});if(e.error==='not-allowed')rej({code:'not_granted'})};
-   rec.onend=()=>{st&&st({state:'idle',reason:'stopped'})};rec.start()}catch(e){rej(e)}})},
-  stop(){try{rec&&rec.stop()}catch{}return Promise.resolve()}}})();
+// Microphone → Korean text. Computers use the browser's own speech recognition; phones (where it's
+// unreliable or missing, especially from the home screen) record the voice and let Gemini transcribe it.
+const IS_PHONE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent));
+const DICT=(()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const canRec=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
+ if(!SR&&!canRec)return null;let cloud=!SR||IS_PHONE;let rec=null,fin=null,st=null,mr=null,stream=null,ac=null,raf=0,cancelled=false;
+ const state=(x,o={})=>st&&st({state:x,...o});
+ const b64=blob=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=rej;r.readAsDataURL(blob)});
+ async function cloudStart(){stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}).catch(e=>{throw {code:e&&e.name==='NotAllowedError'?'not_granted':'no_mic'}});
+  const mt=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/ogg'].find(t=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||'';
+  mr=new MediaRecorder(stream,mt?{mimeType:mt}:{});const chunks=[];cancelled=false;mr.ondataavailable=e=>e.data&&e.data.size&&chunks.push(e.data);
+  const started=Date.now();let heard=false,quietSince=0;
+  // stop by itself after you finish speaking (1.6 s of quiet), or after 20 s
+  try{ac=new (window.AudioContext||window.webkitAudioContext)();const an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(stream).connect(an);const buf=new Uint8Array(an.fftSize);
+   const loop=()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));const now=Date.now();
+    if(m>14){heard=true;quietSince=0}else if(heard){quietSince=quietSince||now;if(now-quietSince>1600)return stop()}
+    if(now-started>20000||(!heard&&now-started>8000))return stop();raf=requestAnimationFrame(loop)};raf=requestAnimationFrame(loop)}catch{setTimeout(()=>stop(),8000)}
+  mr.onstop=async()=>{cancelAnimationFrame(raf);try{ac&&ac.close()}catch{}ac=null;stream&&stream.getTracks().forEach(t=>t.stop());stream=null;const type=mr.mimeType||mt||'audio/webm';mr=null;
+   if(cancelled||!chunks.length){state('idle');return}
+   state('processing');
+   try{const audio=await b64(new Blob(chunks,{type}));await Auth.ensure();
+    const r=await fetch('/api/stt',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({audio,mime:type})});
+    const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Transcription failed');
+    if(j.text&&fin)fin({text:j.text});else if(!j.text)toast('Didn’t catch that. Try again a little closer to the mic.')}
+   catch(e){toast(e.message||'Couldn’t transcribe that. Try again or type it.')}
+   state('idle')};
+  mr.start(250);state('listening')}
+ function stop(){if(mr&&mr.state!=='inactive'){try{mr.stop()}catch{}}else{try{rec&&rec.stop()}catch{}}}
+ return{get cloud(){return cloud},onFinal(cb){fin=cb},onState(cb){st=cb},
+  start(){if(cloud)return cloudStart();
+   return new Promise((res,rej)=>{try{rec=new SR();rec.lang='ko-KR';rec.interimResults=false;rec.continuous=false;
+    rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal&&fin)fin({text:e.results[i][0].transcript})};
+    rec.onstart=()=>{state('listening');res()};
+    rec.onerror=e=>{if(e.error==='not-allowed'){state('idle');rej({code:'not_granted'});return}
+     // the browser's recogniser isn't working here: switch to recording + Gemini for the rest of the visit
+     if(canRec&&['network','service-not-allowed','audio-capture','language-not-supported'].includes(e.error)){cloud=true;state('idle');toast('Switched to a different speech recogniser. Tap the mic again.');return}
+     state('idle',{reason:e.error})};
+    rec.onend=()=>state('idle',{reason:'stopped'});rec.start()}catch(e){if(canRec){cloud=true;cloudStart().then(res,rej)}else rej(e)}})},
+  stop(){cancelled=false;stop();return Promise.resolve()}}})();
 
 /* ---------- navigation ---------- */
 function show(v){if(v!=='listen'&&typeof LM!=='undefined'&&LM.on)stopListen();for(const s of ['home','session','notes','sources','settings','listen','convo'])$('#'+s).hidden=s!==v;if(v!=='convo'&&typeof TTS!=='undefined'&&TTS&&!$('#convo').hidden)TTS.stop();
@@ -446,7 +487,7 @@ function parseJSON(t){t=String(t||'').replace(/^\s*```(?:json)?/i,'').replace(/`
  try{return JSON.parse(t)}catch{const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch{}}throw new Error('The AI’s answer came back garbled. Try again.')}}
 async function ask(prompt,shape,o={},tries=2){await Auth.ensure();
  let r,j;
- try{r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({temperature:o.temp,prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
+ try{r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+Auth.token},body:JSON.stringify({temperature:o.temp,fast:!!o.fast,prompt:`${ctx()}\n\n${prompt}\n\nReply with JSON only, matching this shape: ${shape}`})});
   j=await r.json().catch(()=>({}))}catch{r={ok:false,status:503};j={}}
  const retry=e=>{if(tries>1){o.onRetry&&o.onRetry();return new Promise(ok=>setTimeout(ok,1500)).then(()=>ask(prompt,shape,o,tries-1))}throw e};
  if(!r.ok){const e=new Error(r.status===504||!j.error?'The AI took too long or was busy. Please press Try again.':j.error);if([500,502,503,504].includes(r.status))return retry(e);throw e}
@@ -472,7 +513,7 @@ $('#lens').addEventListener('click',e=>{const b=e.target.closest('.len');if(!b)r
 
 /* ---------- session ---------- */
 let tick=null;
-function startSession(min){if(!active().length){status(S.cfg.scope?'No study items from that file yet. Sync it under Sources, or pick “All my notes”.':'Add some notes first.');return}S.sess={min,plan:plan(min),i:0,start:Date.now(),log:{misses:[],hits:[]},focus:focus(min<=15?3:min<=30?5:7)};show('session');runStep()}
+function startSession(min){if(!active().length){status(S.cfg.scope?'No study items from that file yet. Sync it under Sources, or pick “All my notes”.':'Add some notes first.');return}S.sess={min,plan:plan(min),i:0,start:Date.now(),log:{misses:[],hits:[]},focus:focus(min<=15?3:min<=30?5:7),topic:lessonTopic()};show('session');runStep()}
 function runStep(){const s=S.sess;const [k,t]=s.plan[s.i];
  $('#steps').innerHTML=s.plan.map(([m,tt],j)=>`<span class="${j<s.i?'done':j===s.i?'on':''}">${MODES[m].n} ${tt}′</span>`).join('');
  {const on=$('#steps .on'),bx=$('#steps');if(on&&bx)bx.scrollLeft=on.offsetLeft-bx.offsetLeft-8}
@@ -501,11 +542,12 @@ async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supp
 
 /* review */
 // Grammar cards get 2-3 example sentences written once and saved with the card
-const needsEx=i=>i&&i.type==='grammar'&&!(i.examples&&i.examples.length);
+const needsEx=i=>i&&!i.known&&!(i.examples&&i.examples.length);
 let exJob=null;
+async function fillAllExamples(max=36){for(let k=0;k<max/12;k++){const todo=list().filter(needsEx);if(!todo.length)return;const before=todo.length;await fillExamples(todo);if(list().filter(needsEx).length>=before)return}}
 function fillExamples(items){const todo=items.filter(needsEx).slice(0,12);if(!todo.length)return Promise.resolve();
  if(exJob)return exJob.then(()=>fillExamples(items));
- exJob=ask(`For each Korean grammar pattern below, write 3 short, natural, everyday example sentences that use it correctly, at the learner's level (polite 해요 style unless the pattern needs another). Keep the rest of each sentence simple so the grammar stands out${lessonVocab(15)?`, and where natural reuse words from recent lessons (${lessonVocab(15)})`:''}. Make sure every sentence is grammatical, natural Korean a native speaker would say. If a pattern is mostly used in conversation (questions, answers, suggestions, replies), make one of its examples a short two-person exchange written as "A: … B: …" on one line, with the English also as "A: … B: …". Give the English meaning, and in "part" copy the exact piece of the sentence where the pattern appears.
+ exJob=ask(`For each Korean item below (a grammar pattern, word, expression or pronunciation point), write 3 short, natural, everyday example sentences that use it correctly, at the learner's level (polite 해요 style unless the pattern needs another). Keep the rest of each sentence simple so the item stands out${lessonVocab(15)?`, and where natural reuse words from recent lessons (${lessonVocab(15)})`:''}. Make sure every sentence is grammatical, natural Korean a native speaker would say. If an item is mostly used in conversation (questions, answers, suggestions, replies), make one of its examples a short two-person exchange written as "A: … B: …" on one line, with the English also as "A: … B: …". Give the English meaning, and in "part" copy the exact piece of the sentence where the item appears (as conjugated in the sentence).
 ${todo.map((i,k)=>`${k+1}. ${i.ko}${i.en?' = '+i.en:''}${i.note?' (teacher: '+i.note+')':''}${i.example?' (teacher example: '+i.example+')':''}`).join('\n')}`,'{"patterns":[{"n":1,"examples":[{"ko":"","en":"","part":""}]}]}',{temp:0.2})
   .then(r=>{for(const p of r.patterns||[]){const it=todo[(+p.n||0)-1];if(!it)continue;const ex=(p.examples||[]).filter(x=>x&&/[가-힣]/.test(x.ko||'')).slice(0,3).map(x=>({ko:String(x.ko).slice(0,200),en:String(x.en||'').slice(0,200),part:String(x.part||'').slice(0,60)}));if(ex.length){it.examples=ex;saveItem(it)}}})
   .catch(()=>{}).finally(()=>{exJob=null});
@@ -518,10 +560,10 @@ const exHTML=(x,showEn)=>{let ko=koHTML(x.ko,x.part); return `<div class="sent" 
 function stReview(){const q=due().sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(a.due||0)-(b.due||0));const pool=q.length?q:focus(10);let idx=0;fillExamples(pool);
  const card=(keepOpen)=>{const it=pool[idx];if(!it){stage().innerHTML=`<div class="flash"><div class="big">다 했어요!</div><p class="mut">Nothing else due. Move on when you’re ready.</p></div>`;return}
   const tools=cardTools(it,a=>{if(a==='next'){pool.splice(idx,1);card()}else card(true)});
-  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span>${it.focus?' <span class="pill" style="border-color:var(--red);color:var(--red)">focus</span>':''}</p><div class="flash"><div class="big ko">${esc(it.ko)}</div>${it.type==='grammar'?`<div id="exFront" style="text-align:left;margin:14px auto;max-width:560px">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Example:</p>${exHTML(it.examples[0],false)}`:'<p class="sm mut">Writing examples…</p>'}</div>`:''}<p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="sm mut" style="margin-bottom:2px">Teacher’s example:</p><div class="ko" style="font-size:18px;margin-top:0">${koHTML(it.example)}</div>`:''}${it.type==='grammar'?`<div id="exBack" style="text-align:left;max-width:560px;margin:10px auto">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Examples:</p>`+it.examples.map(x=>exHTML(x,true)).join(''):''}</div>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div><p class="sm mut swipehint">Swipe ← Again · → Good · ↑ Easy</p><p class="sm mut keyhint">Keys: Space to reveal · 1 Again · 2 Hard · 3 Good · 4 Easy</p></div>${tools.html}</div>`;
+  stage().innerHTML=`<p class="mut sm">Card ${idx+1} of ${pool.length} · <span class="pill">${esc(it.type)}</span>${it.focus?' <span class="pill" style="border-color:var(--red);color:var(--red)">focus</span>':''}</p><div class="flash"><div class="big ko">${esc(it.ko)}</div>${true?`<div id="exFront" style="text-align:left;margin:14px auto;max-width:560px">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Example:</p>${exHTML(it.examples[0],false)}`:'<p class="sm mut">Writing examples…</p>'}</div>`:''}<p class="mut">Say what it means and use it in a sentence out loud, then reveal.</p><div class="row" style="justify-content:center"><button id="say">▶ Listen</button><button class="p" id="rev">Reveal</button></div><div id="back" hidden><h3 style="margin-top:20px">${esc(it.en)}</h3><p>${esc(it.note)}</p>${it.wrong?`<p class="sm"><s class="ko">${esc(it.wrong)}</s> → <b class="ko">${esc(it.ko)}</b></p>`:''}${it.example?`<p class="sm mut" style="margin-bottom:2px">Teacher’s example:</p><div class="ko" style="font-size:18px;margin-top:0">${koHTML(it.example)}</div>`:''}${true?`<div id="exBack" style="text-align:left;max-width:560px;margin:10px auto">${(it.examples||[]).length?`<p class="sm mut" style="margin:0 0 4px">Examples:</p>`+it.examples.map(x=>exHTML(x,true)).join(''):''}</div>`:''}${it.quote?`<p class="sm mut">From your notes: “${esc(it.quote)}”</p>`:''}<div class="grades"><button class="r" data-g="0">Again</button><button data-g="1">Hard</button><button data-g="2">Good</button><button class="p" data-g="3">Easy</button></div><p class="sm mut swipehint">Swipe ← Again · → Good · ↑ Easy</p><p class="sm mut keyhint">Keys: Space to reveal · 1 Again · 2 Hard · 3 Good · 4 Easy</p></div>${tools.html}</div>`;
   tools.wire(stage());
   const ex1=()=>(it.examples&&it.examples[0]&&it.examples[0].ko)||(it.example&&/[가-힣]/.test(it.example)?it.example.replace(/[A-Za-z][^가-힣]*$/,''):'');
-  $('#say').onclick=e=>speak(it.type==='grammar'&&ex1()?it.ko+'. '+ex1():it.ko,e.currentTarget);
+  $('#say').onclick=e=>speak(ex1()?it.ko+'. '+ex1():it.ko,e.currentTarget);
   stage().querySelector('.flash').addEventListener('click',e=>{const b=e.target.closest('[data-ex]');if(b)speak(b.dataset.ex,b)});
   if(needsEx(it)){fillExamples([it,...pool.slice(idx+1)]).then(()=>{if(pool[idx]!==it||!it.examples)return;const f=$('#exFront'),bk=$('#exBack');if(f)f.innerHTML=`<p class="sm mut" style="margin:0 0 4px">Example:</p>${exHTML(it.examples[0],false)}`;if(bk)bk.innerHTML=`<p class="sm mut" style="margin:0 0 4px">Examples:</p>`+it.examples.map(x=>exHTML(x,true)).join('')})}const reveal=()=>{$('#back').hidden=false;$('#rev').hidden=true};$('#rev').onclick=reveal;if(keepOpen)reveal();
   const doGrade=g=>{(g===0?S.sess.log.misses:S.sess.log.hits).push(it.ko);grade(it,g);const st=stats(),k=today();st.rev[k]=(st.rev[k]||0)+1;Store.dirty();idx++;saveResume();card()};
@@ -537,18 +579,34 @@ document.addEventListener('keydown',e=>{if($('#session').hidden||e.target.closes
  if((e.key===' '||e.key==='Enter')&&$('#back').hidden){e.preventDefault();RV.reveal&&RV.reveal()}else if(/^[1-4]$/.test(e.key)){e.preventDefault();RV.grade&&RV.grade(+e.key-1)}});
 
 /* reading */
+const splitSents=t=>String(t||'').split(/(?<=[.!?。…])\s+/).filter(x=>x.trim());
+function segs(sn,tg){const hits=[];for(const t of tg){let from=0,i;while((i=sn.indexOf(t.text,from))>=0){if(!hits.some(h=>i<h.b&&i+t.text.length>h.a))hits.push({a:i,b:i+t.text.length,t});from=i+t.text.length}}
+ hits.sort((x,y)=>x.a-y.a);const out=[];let p=0;for(const h of hits){if(h.a>p)out.push({x:sn.slice(p,h.a)});out.push({x:sn.slice(h.a,h.b),t:h.t});p=h.b}if(p<sn.length)out.push({x:sn.slice(p)});return out}
+let readRun=0;
+async function readAloud(sents,tg,btn){if(btn.dataset.on){readRun++;TTS&&TTS.stop();btn.dataset.on='';btn.textContent='▶ Listen';document.querySelectorAll('.sn.now').forEach(x=>x.classList.remove('now'));return}
+ if(!TTS)return;const run=++readRun;btn.dataset.on='1';btn.textContent='■ Stop';const r=+S.cfg.rate||.9;
+ for(let k=0;k<sents.length&&run===readRun;k++){document.querySelectorAll('.sn.now').forEach(x=>x.classList.remove('now'));const el=document.querySelector(`.sn[data-k="${k}"]`);if(el){el.classList.add('now');el.scrollIntoView({block:'nearest',behavior:'smooth'})}
+  const parts=segs(sents[k],tg).map(g=>({...g}));
+  // keep each emphasised word whole (주말 + 에 → 주말에) so the speech doesn't break mid-word
+  for(let j=0;j<parts.length-1;j++){if(parts[j].t&&!parts[j+1].t){const m=parts[j+1].x.match(/^[^\s]+/);if(m){parts[j].x+=m[0];parts[j+1].x=parts[j+1].x.slice(m[0].length)}}}
+  if(!parts.some(g=>g.t))await TTS.speak(sents[k],{rate:r});
+  else for(const g of parts){if(run!==readRun)break;if(!g.x.trim())continue;if(g.t){await pause(180);await TTS.speak(g.x,{rate:r*.8});await pause(180)}else await TTS.speak(g.x,{rate:r})}
+  await pause(350)}
+ if(run===readRun){btn.dataset.on='';btn.textContent='▶ Listen';document.querySelectorAll('.sn.now').forEach(x=>x.classList.remove('now'))}}
 async function stReading(t){const f=S.sess.focus;stage().innerHTML=loadingHTML('Writing a passage around your notes…');
  const len=t<=5?'3-4 sentences':t<=10?'6-8 sentences':'10-14 sentences';
- let r;try{r=await ask(`Write an original Korean reading passage (${len}) at the learner's level that naturally uses these items from their teacher's notes:\n${f.map(itemLine).join('\n')}${lessonVocab()?`\nWhere natural, also reuse words and patterns from the learner's recent lessons: ${lessonVocab()}. Avoid vocabulary far above what they have studied.`:''}\nThen give a glossary of 6-10 useful words or grammar forms from the passage and ${t<=5?2:3} multiple-choice comprehension questions in English.`,'{"title":"Korean title","passage":"Korean text","translation":"English translation","glossary":[{"ko":"","en":""}],"questions":[{"q":"","options":["","","",""],"answer":0}]}')}catch(e){return fail(e,()=>stReading(t))}
- const words=String(r.passage||'').split(/(\s+)/).map(w=>/\s/.test(w)?w:`<span class="w">${esc(w)}</span>`).join('');
- stage().innerHTML=`<div class="row" style="justify-content:space-between"><h3 class="ko" style="font-size:24px">${esc(r.title)}</h3><button id="say">▶ Listen</button></div><p class="passage ko">${words}</p><p class="sm mut">Tap any word for its meaning and sound. Read aloud once, then check the questions.</p><details><summary>Translation</summary><p>${esc(r.translation)}</p></details><h3 style="margin-top:16px">Glossary</h3><div class="gloss">${(r.glossary||[]).map(g=>`<div><span class="ko">${esc(g.ko)}</span> <span class="mut">${esc(g.en)}</span></div>`).join('')}</div><div id="qs">${(r.questions||[]).map((q,i)=>`<div class="q" data-a="${+q.answer||0}"><b>${i+1}. ${esc(q.q)}</b>${(q.options||[]).map((o,j)=>`<button data-j="${j}">${esc(o)}</button>`).join('')}</div>`).join('')}</div>`;
- $('#say').onclick=e=>speak(r.passage,e.currentTarget);
+ const tp=S.sess.topic||lessonTopic();let r;try{r=await ask(`${topicText(tp)}\nWrite an original Korean reading passage (${len}) at the learner's level on that lesson's theme that naturally uses these items from their teacher's notes:\n${f.map(itemLine).join('\n')}${lessonVocab()?`\nWhere natural, also reuse words and patterns from the learner's recent lessons: ${lessonVocab()}. Avoid vocabulary far above what they have studied.`:''}\nThen give: a glossary of 6-10 useful words or grammar forms from the passage; "targets": for every place the passage uses one of the learner's study items above, the exact text as it appears in the passage (copied character for character, e.g. the conjugated form) and which item it is; "words": every distinct word as written in the passage (with its particles/endings, exactly as it appears) with its dictionary form and a short English meaning in context; and ${t<=5?2:3} multiple-choice comprehension questions in English.`,'{"title":"Korean title","passage":"Korean text","translation":"English translation","glossary":[{"ko":"","en":""}],"targets":[{"text":"exact text in passage","item":"the study item","en":""}],"words":[{"w":"word as written","base":"dictionary form","en":"meaning here"}],"questions":[{"q":"","options":["","","",""],"answer":0}]}')}catch(e){return fail(e,()=>stReading(t))}
+ for(const w of r.words||[]){const k=String(w.w||'').replace(/[^가-힣]/g,'');if(k&&w.en)dictCache[k]={base:w.base||k,en:w.en,note:''}}
+ const tg=(r.targets||[]).filter(x=>x&&x.text&&String(r.passage).includes(x.text));const sents=splitSents(r.passage);
+ const words=sents.map((sn,k)=>`<span class="sn" data-k="${k}">${segs(sn,tg).map(g=>g.t?`<mark class="tg" title="${esc(g.t.item)}${g.t.en?' – '+esc(g.t.en):''}">${esc(g.x)}</mark>`:esc(g.x)).join('')}</span>`).join(' ');
+ stage().innerHTML=`<div class="row" style="justify-content:space-between"><h3 class="ko" style="font-size:24px">${esc(r.title)}</h3><button id="say">▶ Listen</button></div><p class="passage ko">${words}</p><p class="sm mut">${tg.length?'<mark class="tg">Highlighted</mark> = your study words and grammar. ':''}Tap any word for its meaning. Read aloud once, then check the questions.</p><details><summary>Translation</summary><p>${esc(r.translation)}</p></details><h3 style="margin-top:16px">Glossary</h3><div class="gloss">${(r.glossary||[]).map(g=>`<div><span class="ko">${esc(g.ko)}</span> <span class="mut">${esc(g.en)}</span></div>`).join('')}</div><div id="qs">${(r.questions||[]).map((q,i)=>`<div class="q" data-a="${+q.answer||0}"><b>${i+1}. ${esc(q.q)}</b>${(q.options||[]).map((o,j)=>`<button data-j="${j}">${esc(o)}</button>`).join('')}</div>`).join('')}</div>`;
+ $('#say').onclick=e=>readAloud(sents,tg,e.currentTarget);
  
  $('#qs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const q=b.closest('.q');if(q.dataset.done)return;q.dataset.done=1;const a=+q.dataset.a;q.querySelectorAll('button')[a]?.classList.add('right');if(+b.dataset.j!==a)b.classList.add('wrong')}}
 
 /* writing */
 function writingPick(){const f=S.sess.focus.filter(i=>i.type!=='pronunciation');return f.length?f:S.sess.focus}
-function writingTaskReq(t){const pick=writingPick().slice(0,t>=15?3:2);const pr=S.sess&&S.sess.practice;return ask(`${pr?`This task is extra practice for the learner's most common mistake type: ${pr.label}. Their recent mistakes of this type: ${pr.ex.join('; ')}. Design the task so they must use this point several times, and make the hints about it. `:''}Create one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected) that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday${lessonVocab(15)?`, and connected to topics from recent lessons (${lessonVocab(15)})`:''}. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}
+function writingTaskReq(t){const pick=writingPick().slice(0,t>=15?3:2);const pr=S.sess&&S.sess.practice;return ask(`${pr?`This task is extra practice for the learner's most common mistake type: ${pr.label}. Their recent mistakes of this type: ${pr.ex.join('; ')}. Design the task so they must use this point several times, and make the hints about it. `:''}${pr?'':topicText(S.sess&&S.sess.topic)}\nCreate one short writing task (${t<=5?'2-3':t<=12?'3-5':'5-8'} sentences expected), on that lesson's theme, that makes the learner use these items:\n${pick.map(itemLine).join('\n')}\nMake it personal and everyday${lessonVocab(15)?`, and connected to topics from recent lessons (${lessonVocab(15)})`:''}. Give a short hint per item.`,'{"prompt_en":"","prompt_ko":"","hints":[""]}')}
 async function stWriting(t){const pick=writingPick().slice(0,t>=15?3:2);
  stage().innerHTML=loadingHTML('Making a writing prompt…');
  let p;try{p=await take('writing',()=>writingTaskReq(t))}catch(e){return fail(e,()=>stWriting(t))}
@@ -596,18 +654,18 @@ Remove any "mistake" where the learner's Korean was actually correct. Fix any co
  }}
 function wireMic(btnSel,boxSel){const b=$(btnSel);if(!b||!DICT)return;let on=false;
  DICT.onFinal(({text})=>{const box=$(boxSel);if(box)box.value+=(box.value?' ':'')+text});
- DICT.onState(({state})=>{on=state==='listening';const bb=$(btnSel);if(bb)bb.textContent=on?'■ Stop':'🎙 Dictate'});
+ DICT.onState(({state})=>{on=state==='listening';const bb=$(btnSel);if(bb){bb.textContent=on?'■ Stop':state==='processing'?'⏳ Writing it down…':'🎙 Dictate';bb.disabled=state==='processing'}});
  b.onclick=()=>{if(on){DICT.stop();return}DICT.start().catch(e=>status(e.code==='not_granted'?'Microphone not allowed. Typing still works.':'Dictation could not start.'))}}
 
 /* speaking */
-function speakingReq(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;return ask(`Write ${n} natural spoken Korean sentences at the learner's level for shadowing practice. Prioritise the pronunciation points, then the grammar and vocab, from these teacher notes:\n${f.map(itemLine).join('\n')}\nFor each, give the English meaning and a short pronunciation tip (sound changes like 연음, 비음화, 경음화, 받침) written in English with Korean examples.`,'{"sentences":[{"ko":"","en":"","tip":""}]}')}
+function speakingReq(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;return ask(`${topicText(S.sess&&S.sess.topic)}\nWrite ${n} natural spoken Korean sentences at the learner's level for shadowing practice, on that lesson's theme. Prioritise the pronunciation points, then the grammar and vocab, from these teacher notes:\n${f.map(itemLine).join('\n')}\nFor each, give the English meaning and a short pronunciation tip (sound changes like 연음, 비음화, 경음화, 받침) written in English with Korean examples.`,'{"sentences":[{"ko":"","en":"","tip":""}]}')}
 async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage().innerHTML=loadingHTML('Preparing sentences to shadow…');
  let r;try{r=await take('speaking',()=>speakingReq(t))}catch(e){return fail(e,()=>stSpeaking(t))}
  const ss=r.sentences||[];
- stage().innerHTML=`<p class="mut sm">Listen, repeat out loud 2–3 times, then ${DICT?'record yourself and compare':'rate yourself'}.${DICT?'':' (Speech checking needs Chrome or Edge.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="ko">${koHTML(s.ko)}</div><div class="mut sm">${koHTML(s.en)}</div><div class="sm" style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button data-a="rec">🎙 Say it</button>':''}<button data-a="me">⏺ Record me</button><button data-a="mePlay" class="mePlay" hidden>🔁 Compare</button><button data-a="good">Nailed it</button><button data-a="bad">Struggled</button></div><div class="out sm"></div></div>`).join('')}`;
+ stage().innerHTML=`<p class="mut sm">Listen, repeat out loud 2–3 times, then ${DICT?'record yourself and compare':'rate yourself'}.${DICT?'':' (Speech checking needs microphone access.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="ko">${koHTML(s.ko)}</div><div class="mut sm">${koHTML(s.en)}</div><div class="sm" style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button data-a="rec">🎙 Say it</button>':''}<button data-a="me">⏺ Record me</button><button data-a="mePlay" class="mePlay" hidden>🔁 Compare</button><button data-a="good">Nailed it</button><button data-a="bad">Struggled</button></div><div class="out sm"></div></div>`).join('')}`;
  let recBox=null;
- if(DICT){DICT.onFinal(({text})=>{if(!recBox)return;const tgt=ss[+recBox.dataset.i].ko;const sim=similarity(norm(text),norm(tgt));recBox.querySelector('.out').innerHTML=`You said: <span class="ko">${esc(text)}</span> · match <b style="color:${sim>=.85?'var(--ok)':'var(--red)'}">${Math.round(sim*100)}%</b>`;if(sim<.7)S.sess.log.misses.push(tgt)});
-  DICT.onState(({state})=>{if(state!=='listening'&&recBox){recBox.querySelector('[data-a=rec]').textContent='🎙 Say it';recBox=null}})}
+ if(DICT){DICT.onFinal(({text})=>{if(!recBox)return;TTS&&TTS.stop();const tgt=ss[+recBox.dataset.i].ko;const sim=similarity(norm(text),norm(tgt));recBox.querySelector('.out').innerHTML=`You said: <span class="ko">${esc(text)}</span> · match <b style="color:${sim>=.85?'var(--ok)':'var(--red)'}">${Math.round(sim*100)}%</b>`;if(sim<.7)S.sess.log.misses.push(tgt)});
+  DICT.onState(({state})=>{if(!recBox)return;const rb=recBox.querySelector('[data-a=rec]');if(state==='processing'){rb.textContent='⏳ Checking…';return}if(state==='idle'){rb.textContent='🎙 Say it';recBox=null}})}
  stage().onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;const box=b.closest('.sent');const s=ss[+box.dataset.i];const a=b.dataset.a;
   if(a==='play')speak(s.ko,b);else if(a==='slow')speak(s.ko,b,.65);
   else if(a==='me'){if(!navigator.mediaDevices||!window.MediaRecorder){toast('Recording isn’t supported in this browser.');return}Rec.start(box,b)}
@@ -646,7 +704,7 @@ $('#nTable').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i
 
 /* ---------- sources: Google Picker + Drive export ---------- */
 function renderSources(){const L=S.cfg.sources||[];
- $('#linked').innerHTML=L.length?L.map((s,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row" style="justify-content:space-between"><span>${ICON(s.mimeType)} ${esc(s.title)} <span class="mut sm">${s.lastSync?'synced '+new Date(s.lastSync).toLocaleDateString():'not synced yet'}</span></span><span class="row">${isAudio(s.mimeType)?`<button data-play="${i}">▶ Play</button>`:''}<button data-i="${i}">Remove</button></span></div><div class="row sm" style="margin-top:6px"><select data-role="${i}" style="width:auto;padding:6px 8px">${Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}"${roleOf(s)===k?' selected':''}>${v}</option>`).join('')}</select><input data-about="${i}" placeholder="About this file (optional), e.g. ignore the homework page" value="${esc(s.about||'')}" style="flex:1 1 220px;padding:6px 8px"></div>${(s.transcript||[]).length?`<details class="sm" style="margin-top:6px"><summary>Transcript (${s.transcript.length} lines)</summary>${s.transcript.map(t=>`<div style="margin:4px 0"><span class="ko" style="font-size:16px">${esc(t.ko)}</span> <span class="mut">${esc(t.en)}</span></div>`).join('')}</details>`:''}<div class="player"></div></div>`).join(''):'<p class="mut sm">No files linked yet.</p>';
+ $('#linked').innerHTML=L.length?L.map((s,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row" style="justify-content:space-between"><span>${ICON(s.mimeType)} ${esc(s.title)} <span class="mut sm">${s.lastSync?'synced '+new Date(s.lastSync).toLocaleDateString():'not synced yet'}</span></span><span class="row">${isAudio(s.mimeType)?`<button data-play="${i}">▶ Play</button>`:''}<button data-i="${i}">Remove</button></span></div><div class="row sm" style="margin-top:6px">${isAudio(s.mimeType)?(lessonFiles().length?`<label class="sm">Part of <select data-parent="${i}" style="width:auto;padding:6px 8px">${lessonFiles().map(d=>`<option${audioParent(s)===d.title?' selected':''}>${esc(d.title)}</option>`).join('')}</select></label>`:'<span class="sm mut">Link its Slides too, and this audio will be grouped with them.</span>'):`<select data-role="${i}" style="width:auto;padding:6px 8px">${Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}"${roleOf(s)===k?' selected':''}>${v}</option>`).join('')}</select>`}<input data-about="${i}" placeholder="About this file (optional), e.g. ignore the homework page" value="${esc(s.about||'')}" style="flex:1 1 220px;padding:6px 8px"></div>${(s.transcript||[]).length?`<details class="sm" style="margin-top:6px"><summary>Transcript (${s.transcript.length} lines)</summary>${s.transcript.map(t=>`<div style="margin:4px 0"><span class="ko" style="font-size:16px">${esc(t.ko)}</span> <span class="mut">${esc(t.en)}</span></div>`).join('')}</details>`:''}<div class="player"></div></div>`).join(''):'<p class="mut sm">No files linked yet.</p>';
  $('#autoSync').checked=!!S.cfg.autoSync}
 const audioUrls={};
 $('#linked').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
@@ -658,7 +716,7 @@ $('#linked').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   b.disabled=false;return}
  S.cfg.sources.splice(+b.dataset.i,1);saveCfg();renderSources()};
 $('#autoSync').onchange=e=>{S.cfg.autoSync=e.target.checked;saveCfg()};
-$('#linked').addEventListener('change',e=>{const r=e.target.dataset.role,a=e.target.dataset.about;
+$('#linked').addEventListener('change',e=>{if(e.target.dataset.parent!==undefined){S.cfg.sources[+e.target.dataset.parent].parent=e.target.value;saveCfg();return}const r=e.target.dataset.role,a=e.target.dataset.about;
  if(r!==undefined){const s=S.cfg.sources[+r];s.role=e.target.value;s.hash='';s.src='';s.seen=null;
   for(const it of list())if(it.source===s.title||it.source===s.title+' (audio)'){it.focus=s.role==='focus'}
   Store.dirty();$('#syncMsg').textContent=`${s.title} is now ${ROLE_LABEL[s.role]}. Items updated; press Sync now to re-read it.`}
@@ -750,7 +808,8 @@ async function syncAll(auto){const msg=$('#syncMsg');const L=S.cfg.sources||[];i
    s.lastSync=Date.now()}
   catch(e){msg.textContent=`${s.title}: ${e.message}`;if(auto)status(`Sync stopped at ${s.title}: ${e.message}`);$('#syncBtn').disabled=false;saveCfg();return}}
  S.cfg.lastSync=Date.now();saveCfg();$('#syncBtn').disabled=false;
- const left=L.some(x=>x.more);const t=(changed?`Synced: ${total} new item${total===1?'':'s'} added.`:'Synced: no changes in your files.')+(left?' Some files are long, so press Sync again to read the rest.':'');msg.textContent=t;status(t);renderSources();if(!$('#home').hidden)renderHome()}
+ const left=L.some(x=>x.more);const t=(changed?`Synced: ${total} new item${total===1?'':'s'} added.`:'Synced: no changes in your files.')+(left?' Some files are long, so press Sync again to read the rest.':'');msg.textContent=t;status(t);renderSources();if(!$('#home').hidden)renderHome();
+ if(total)setTimeout(()=>fillAllExamples(36),1500)}
 $('#syncBtn').onclick=()=>syncAll(false);
 $('#rebuildBtn').onclick=async e=>{const btn=e.currentTarget;
  if(!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Sure? Click again to rebuild';setTimeout(()=>{delete btn.dataset.sure;btn.textContent='Rebuild study items from my files'},6000);return}
@@ -771,6 +830,14 @@ $('#mix').oninput=e=>{const r=e.target;if(!r.dataset.k)return;S.cfg.mix[r.datase
 $('#sRate').oninput=e=>{$('#sRateV').textContent=e.target.value+'×'};
 $('#sKo').oninput=e=>{S.cfg.koScale=+e.target.value;$('#sKoV').textContent=Math.round(S.cfg.koScale*100)+'%';applyKoScale();saveCfg()};
 $('#remBtn').onclick=()=>downloadReminder();
+$('#resetProg').onclick=async()=>{if(!confirm('Reset progress?\n\nYour notes and linked files stay. Every card starts fresh, and your history, mistakes and study calendar are cleared. This can’t be undone.'))return;
+ for(const it of list()){for(const k of ['ease','interval','reps','lapses','misses','hits','known'])delete it[k];it.due=Date.now()}
+ S.history=[];S.stats={};clearResume();Store.dirty();await Store.flush();$('#resetMsg').textContent='Progress reset.';status('Progress reset. Every card is fresh.')};
+$('#resetAll').onclick=async()=>{if(!confirm('Reset EVERYTHING?\n\nThis deletes all your study items, linked files, history and settings from the app. Your Google Drive files themselves are not touched. This can’t be undone.'))return;
+ if(prompt('Type RESET to confirm')!=='RESET'){$('#resetMsg').textContent='Not reset.';return}
+ stopListen();CV.on=false;CV.turns=[];S.items={};S.history=[];S.stats={};S.cfg=structuredClone(DEF);clearResume();
+ try{localStorage.removeItem('kc_dict');dictCache={}}catch{}
+ Store.dirty();await Store.flush();applyKoScale();renderSettings();$('#resetMsg').textContent='Everything reset.';status('The app has been reset. Start by choosing your notes under Sources.')};
 $('#sSave').onclick=()=>{Object.assign(S.cfg,{level:$('#sLevel').value,instr:$('#sInstr').value.trim().slice(0,1000),rate:+$('#sRate').value});saveCfg();$('#sMsg').textContent='Saved.'};
 
 /* ================= extra features ================= */
@@ -785,7 +852,7 @@ function toast(msg,label,fn){let t=$('#toast');if(!t){t=document.createElement('
 
 /* ---------- card tools (edit / new examples / I know this) ---------- */
 function cardTools(it,onChange){return {
- html:`<div class="tools row sm"><button data-t="edit">✏️ Edit</button>${it.type==='grammar'?'<button data-t="regen">🔄 New examples</button>':''}<button data-t="known">🙈 I know this</button></div><div class="editBox" hidden></div>`,
+ html:`<div class="tools row sm"><button data-t="edit">✏️ Edit</button><button data-t="regen">🔄 New examples</button><button data-t="known">🙈 I know this</button></div><div class="editBox" hidden></div>`,
  wire(root){root.querySelector('.tools').onclick=async e=>{const b=e.target.closest('button[data-t]');if(!b)return;const t=b.dataset.t;
   if(t==='known'){it.known=true;saveItem(it);toast(`“${it.ko}” won’t come up in sessions.`,'Undo',()=>{delete it.known;saveItem(it)});onChange('next');return}
   if(t==='regen'){b.disabled=true;b.textContent='Writing…';const old=it.examples;it.examples=[];await fillExamples([it]);if(!(it.examples&&it.examples.length)){it.examples=old;toast('Couldn’t write new examples. Try again.')}saveItem(it);onChange('redraw');return}
@@ -794,8 +861,22 @@ function cardTools(it,onChange){return {
    box.onclick=ev=>{const s=ev.target.closest('[data-s]');if(!s)return;if(s.dataset.s==='save'){const g=f=>box.querySelector(`[data-f=${f}]`).value.trim();const ko=g('ko');if(ko){const ch=ko!==it.ko;Object.assign(it,{ko,en:g('en'),note:g('note'),type:g('type')});if(ch)it.examples=[];saveItem(it)}}onChange('redraw')}}}}}}
 
 /* ---------- study scope: one lesson / file ---------- */
-const scopeOf=i=>{const sc=S.cfg.scope;if(!sc)return true;return i.source===sc||i.source===sc+' (audio)'};
-function scopeSelectHTML(){const L=(S.cfg.sources||[]).map(s=>s.title);const extra=[...new Set(list().map(i=>i.source).filter(x=>x&&!L.includes(x)&&!L.some(t=>x===t+' (audio)')&&x!=='manual'))];
+// Audio clips belong to a lesson deck (Slides / PowerPoint). Guess by shared numbers or words; the user can change it in Sources.
+const lessonFiles=()=>(S.cfg.sources||[]).filter(x=>!isAudio(x.mimeType));
+function audioParent(s){if(s.parent&&lessonFiles().some(d=>d.title===s.parent))return s.parent;const decks=lessonFiles().filter(d=>roleOf(d)==='lesson');const all=decks.length?decks:lessonFiles();
+ const nums=String(s.title).match(/\d+/g)||[];let best=all.find(d=>nums.some(n=>(String(d.title).match(/\d+/g)||[]).includes(n)));
+ if(!best){const ws=String(s.title).toLowerCase().split(/[^a-z가-힣0-9]+/).filter(w=>w.length>2&&!/^(audio|mp3|m4a|wav|recording|track)$/.test(w));best=all.find(d=>ws.some(w=>String(d.title).toLowerCase().includes(w)))}
+ return best?best.title:(all[all.length-1]||{}).title||''}
+function srcOf(i){const t=String(i.source||'').replace(/ \(audio\)$/,'');const s=(S.cfg.sources||[]).find(x=>x.title===t);return s&&isAudio(s.mimeType)?(audioParent(s)||t):t}
+const scopeOf=i=>{const sc=S.cfg.scope;if(!sc)return true;return srcOf(i)===sc};
+// A lesson topic for prompts: the chosen file, or one of the lesson files (recent ones more often)
+function lessonTopic(pref){const files=lessonFiles().filter(f=>active().some(i=>srcOf(i)===f.title));
+ let f=pref&&files.find(x=>x.title===pref)||(S.cfg.scope&&files.find(x=>x.title===S.cfg.scope));
+ if(!f&&files.length){const ranked=[...files].sort((a,b)=>Math.max(0,...active().filter(i=>srcOf(i)===b.title).map(i=>i.added||0))-Math.max(0,...active().filter(i=>srcOf(i)===a.title).map(i=>i.added||0)));f=ranked[Math.floor(Math.random()*Math.min(3,ranked.length))]}
+ if(!f)return null;const its=active().filter(i=>srcOf(i)===f.title).sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(b.added||0)-(a.added||0)).slice(0,35);
+ return {title:f.title,role:roleOf(f),about:f.about||'',items:its}}
+const topicText=t=>t?`LESSON TOPIC: build this around the learner's lesson file "${t.title}"${t.about?` (${t.about})`:''}. Work out the lesson's theme from its content and stay on that theme; do not invent an unrelated topic. Its content includes: ${t.items.map(i=>i.ko+(i.en?' ('+i.en+')':'')).join('; ')}.`:''
+function scopeSelectHTML(){const L=lessonFiles().map(s=>s.title);const all=(S.cfg.sources||[]).map(s=>s.title);const extra=[...new Set(list().map(i=>i.source).filter(x=>x&&!all.includes(x)&&!all.some(t=>x===t+' (audio)')&&x!=='manual'))];
  const opts=[['','All my notes'],...L.map(t=>[t,t]),...extra.map(t=>[t,t==='pasted'?'Pasted notes':t==='writing correction'?'From my writing':t])];
  return `<label class="sm mut" for="scopeSel">Study from</label><select id="scopeSel">${opts.map(([v,l])=>`<option value="${esc(v)}"${(S.cfg.scope||'')===v?' selected':''}>${esc(l)}</option>`).join('')}</select>`}
 
@@ -876,14 +957,19 @@ function wordAt(x,y){let node,off;if(document.caretPositionFromPoint){const p=do
  if(!node||node.nodeType!==3)return null;const t=node.textContent;let a=off,b=off;const H=/[가-힣]/;if(!H.test(t[a]||'')&&H.test(t[a-1]||''))a=b=off-1;if(!H.test(t[a]||''))return null;
  while(a>0&&H.test(t[a-1]))a--;while(b<t.length&&H.test(t[b]))b++;return t.slice(a,b)}
 function closePop(){const p=$('#wpop');if(p)p.hidden=true}
+// Check the learner's own study items first (instant), e.g. 주말에 → 주말, 보거나 → V-거나
+function localMeaning(w){const strip=k=>String(k||'').replace(/^[A-Za-z/]+\s*-\s*|^[-~]/,'').replace(/[()]/g,'').replace(/\s+/g,'');const its=list();
+ let it=its.find(i=>strip(i.ko)===w);if(!it){const cands=its.map(i=>({i,k:strip(i.ko).replace(/다$/,'')})).filter(c=>c.k.length>=2&&w.startsWith(c.k)).sort((a,b)=>b.k.length-a.k.length);it=cands[0]&&cands[0].i}
+ if(!it){it=its.find(i=>i.type==='grammar'&&strip(i.ko).length>=2&&w.endsWith(strip(i.ko)))}
+ return it&&it.en?{base:it.ko,en:it.en,note:it.note?'📒 '+it.note:'From your study notes'}:null}
 async function showWord(w,ctxText,x,y,quiet){let p=$('#wpop');if(!p){p=document.createElement('div');p.id='wpop';document.body.appendChild(p)}
- const key=w+'|'+(ctxText||'').slice(0,60);const known=dictCache[key]||dictCache[w];
+ const key=w+'|'+(ctxText||'').slice(0,60);const known=dictCache[key]||dictCache[w]||localMeaning(w);
  p.innerHTML=`<div class="row" style="justify-content:space-between;gap:8px"><b class="ko" style="font-size:22px">${esc(w)}</b><button data-w="x" aria-label="Close" style="min-height:32px;padding:2px 10px">✕</button></div><div class="wmean sm">${known?`<b>${esc(known.base||w)}</b> · ${esc(known.en)}${known.note?`<div class="mut">${esc(known.note)}</div>`:''}`:'<span class="mut">Looking up…</span>'}</div><div class="row sm" style="margin-top:8px;gap:6px"><button data-w="say">▶</button><a href="https://korean.dict.naver.com/koendict/#/search?query=${encodeURIComponent(known&&known.base||w)}" target="_blank" rel="noopener">Naver ↗</a><button data-w="add"${known?'':' disabled'}>+ Add to my notes</button></div>`;
  p.hidden=false;const vw=innerWidth,pw=Math.min(320,vw-20);p.style.width=pw+'px';p.style.left=Math.max(10,Math.min(x-pw/2,vw-pw-10))+'px';p.style.top=(y+18+window.scrollY)+'px';
  p.onclick=e=>{const b=e.target.closest('[data-w]');if(!b)return;const a=b.dataset.w;if(a==='x')closePop();if(a==='say')speak(w,b);
   if(a==='add'){const k=dictCache[key]||dictCache[w];if(!k)return;const n=addItems([{type:'vocab',ko:k.base||w,en:k.en,note:k.note||'',example:ctxText&&ctxText.length<150?ctxText:''}],'tapped words');b.disabled=true;b.textContent=n?'Added ✓':'Already in your notes'}};
  if(!quiet)speak(w);
- if(!known){try{const r=await ask(`What does the Korean word "${w}" mean in this sentence: "${(ctxText||w).slice(0,200)}"? Give its dictionary (base) form, a short English meaning as used here, and, if it is a conjugated or particle-attached form, a very short note on what was added (e.g. "먹다 + -었어요 past tense").`,'{"base":"","en":"","note":""}',{temp:0.1},1);
+ if(!known){try{const r=await ask(`What does the Korean word "${w}" mean in this sentence: "${(ctxText||w).slice(0,200)}"? Give its dictionary (base) form, a short English meaning as used here, and, if it is a conjugated or particle-attached form, a very short note on what was added (e.g. "먹다 + -었어요 past tense").`,'{"base":"","en":"","note":""}',{temp:0.1,fast:true},1);
   dictCache[key]=r;try{const ks=Object.keys(dictCache);if(ks.length>500)delete dictCache[ks[0]];localStorage.setItem('kc_dict',JSON.stringify(dictCache))}catch{}
   if(!p.hidden&&p.querySelector('.ko').textContent===w)showWord(w,ctxText,x,y,true)}
  catch(e){const m=p.querySelector('.wmean');if(m)m.innerHTML=`<span class="mut">Couldn’t look it up (${esc(e.message)}). Try Naver.</span>`}}}
@@ -926,51 +1012,45 @@ addEventListener('online',()=>{status('Back online.');if(S.user)Store.dirty()});
 addEventListener('offline',()=>status('You’re offline. Flashcards and listening still work; your progress saves when you’re back online.'));
 
 /* ---------- conversation mode ---------- */
-const SCEN=[
- {id:'lesson',t:'📚 Use my latest lesson',d:'A situation built around your most recent lesson vocab and grammar'},
- {id:'weekend',t:'🗓 Talking about the weekend',d:'Chat with a Korean friend about what you did and your plans'},
- {id:'cafe',t:'☕ Ordering at a café',d:'Order drinks, ask about the menu, pay'},
- {id:'plans',t:'📱 Making plans with a friend',d:'Suggest, agree on a time and place, change plans'},
- {id:'clinic',t:'🩺 At a physio clinic',d:'You’re the physio: ask a Korean patient about their pain and explain exercises'},
- {id:'shop',t:'🛍 Shopping',d:'Ask for sizes and colours, prices, exchanges'},
- {id:'directions',t:'🗺 Asking for directions',d:'Find the station, a café, the bus stop'},
- {id:'intro',t:'🤝 Meeting someone new',d:'Introduce yourself, job, hobbies, where you live'}];
+function convoTopics(){const fs=lessonFiles().map(f=>({id:'f:'+f.title,title:f.title,t:(roleOf(f)==='focus'?'📒 ':'📚 ')+f.title,d:`${active().filter(i=>srcOf(i)===f.title).length} study items${(S.cfg.sources||[]).some(a=>isAudio(a.mimeType)&&audioParent(a)===f.title)?' · includes audio':''}`})).filter(x=>!x.d.startsWith('0 '));
+ return fs.length?[{id:'mix',t:'🎲 Mix of my recent lessons',d:'A topic from one of your latest lessons'},...fs]:[]}
 const CV={on:false,mode:'structured',scen:null,custom:'',fix:'live',level:'polite',turns:[],setup:null,busy:false,start:0,log:[]};
-const CV_SHAPE='{"reply_ko":"your next line in Korean (1-3 short sentences)","reply_en":"English translation","correction":{"original":"the learner\'s wrong part, or empty","fixed":"corrected Korean","natural":"a more natural way to say their whole message, or empty","why":"short English explanation","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other"},"goals_done":[1],"hint_ko":"a short idea of what the learner could say next, in simple Korean","hint_en":"its English"}';
+const CV_SHAPE='{"reply_ko":"your next line in Korean (1-3 short sentences)","reply_en":"English translation","correction":{"original":"the learner\'s wrong part, or empty","fixed":"corrected Korean","natural":"a more natural way to say their whole message, or empty","why":"short English explanation","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other"},"goals_done":[1],"hint_ko":"a short idea of what the learner could say next, in simple Korean","hint_en":"its English","words":[{"w":"each word in reply_ko as written","base":"dictionary form","en":"meaning here"}]}';
 function cvBrief(){const st=CV.setup||{};const speech=CV.level==='casual'?'casual 반말 (as close friends)':'polite 해요체';
  return `You are a friendly Korean conversation partner for an English-speaking learner (level: ${S.cfg.level}). Speak ONLY natural, correct Korean in ${speech}, at a level slightly above the learner's (short sentences, everyday words). Keep each reply to 1-3 short sentences and usually end with a question or prompt so the conversation keeps going. Never switch to English in reply_ko.
-${CV.mode==='structured'?`ROLE-PLAY: ${st.scene||''}\nYour role: ${st.ai_role||''}. Learner's role: ${st.user_role||''}.\nLearner's goals:\n${(st.goals||[]).map((g,i)=>`${i+1}. ${g}`).join('\n')}\nStay in character. Gently steer so the learner can complete the goals, one at a time. In goals_done list the numbers of goals the learner has completed so far (cumulative).`:`FREE CONVERSATION${CV.custom?` about: ${CV.custom}`:''}. Follow the learner's lead, react naturally, show interest and ask follow-up questions. goals_done should be [].`}
-Useful words and grammar from their lessons/teacher notes to bring in naturally when it fits: ${focus(8).map(i=>i.ko).join(', ')||'none yet'}.
+${topicText(CV.topic)}
+${CV.mode==='structured'?`ROLE-PLAY: ${st.scene||''}\nYour role: ${st.ai_role||''}. Learner's role: ${st.user_role||''}.\nLearner's goals:\n${(st.goals||[]).map((g,i)=>`${i+1}. ${g}`).join('\n')}\nStay in character. Gently steer so the learner can complete the goals, one at a time. In goals_done list the numbers of goals the learner has completed so far (cumulative).`:`FREE CONVERSATION on the lesson's theme. Follow the learner's lead, react naturally, show interest and ask follow-up questions. goals_done should be [].`}
+Also bring in these items they are working on when it fits: ${focus(6).map(i=>i.ko).join(', ')||'none yet'}.
 CORRECTIONS: Check the learner's latest message. If it has a real mistake, fill "correction" (keep "original" short; do NOT flag correct Korean). If it was correct but sounded unnatural, put a better version in "natural". If it was fine, leave all correction fields empty. ${CV.fix==='live'?'':'(Corrections are hidden until the end, but still fill them in.)'} Never mention the correction inside reply_ko: just keep talking.`}
 function cvHistory(){return CV.turns.slice(-14).map(t=>(t.who==='me'?'LEARNER: ':'YOU: ')+t.ko).join('\n')}
 function openConvo(){if(CV.on&&CV.turns.length){show('convo');drawConvo();return}show('convo');drawConvoSetup()}
 function drawConvoSetup(){const el=$('#convo');
  el.innerHTML=`<div class="row" style="justify-content:space-between;margin:8px 0 12px"><h2 style="margin:0">💬 Conversation practice</h2><button id="cvClose">✕ Close</button></div>
  <div class="card"><div class="seg" id="cvMode"><button data-m="structured" class="${CV.mode==='structured'?'on':''}">🎭 Structured role-play</button><button data-m="free" class="${CV.mode==='free'?'on':''}">🌊 Free flow</button></div>
- <p class="sm mut" id="cvModeD">${CV.mode==='structured'?'A real-life situation with a role for each of you and a few goals to complete. Great for practising specific phrases.':'Just chat about anything. The AI follows your lead and asks follow-up questions.'}</p>
- ${CV.mode==='structured'?`<div class="scen">${SCEN.map(s=>`<button data-s="${s.id}" class="${CV.scen===s.id?'on':''}"><b>${s.t}</b><span class="sm mut">${s.d}</span></button>`).join('')}</div><input id="cvCustom" placeholder="…or describe your own situation (e.g. booking a hair appointment)" value="${esc(CV.scen==='custom'?CV.custom:'')}" style="margin-top:10px">`
- :`<input id="cvCustom" placeholder="Topic (optional), e.g. my DPT course, K-dramas, food" value="${esc(CV.custom)}">`}
+ <p class="sm mut" id="cvModeD">${CV.mode==='structured'?'A real-life situation built from a lesson, with a role for each of you and a few goals to complete.':'Chat freely around a lesson’s theme. The AI follows your lead and asks follow-up questions.'}</p>
+ ${convoTopics().length?`<p class="sm" style="margin:4px 0 6px"><b>Topic from your lessons</b></p><div class="scen">${convoTopics().map(s=>`<button data-s="${esc(s.id)}" class="${(CV.scen||'mix')===s.id?'on':''}"><b>${esc(s.t)}</b><span class="sm mut">${esc(s.d)}</span></button>`).join('')}</div>`:'<p class="err">Link and sync your lesson files (Sources) first: conversations are built from them.</p>'}
  <div class="row sm" style="margin-top:14px;gap:16px"><label>Corrections <select id="cvFix" style="width:auto"><option value="live"${CV.fix==='live'?' selected':''}>As we go (gentle)</option><option value="end"${CV.fix==='end'?' selected':''}>Only at the end</option></select></label>
  <label>Speech <select id="cvLvl" style="width:auto"><option value="polite"${CV.level==='polite'?' selected':''}>Polite 해요</option><option value="casual"${CV.level==='casual'?' selected':''}>Casual 반말</option></select></label></div>
  <div class="row" style="margin-top:16px"><button class="p" id="cvStart">Start conversation</button><span class="sm mut" id="cvMsg"></span></div>
  <p class="sm mut" style="margin-bottom:0">Speak with 🎙 (Chrome, Edge or Safari) or type. Each reply uses one AI request, so a 10-minute chat is about 15–25 requests.</p></div>`;
  $('#cvClose').onclick=()=>show('home');
  $('#cvMode').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;CV.mode=b.dataset.m;CV.custom='';drawConvoSetup()};
- el.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{CV.scen=b.dataset.s;$('#cvCustom').value='';el.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b))});
- $('#cvCustom').oninput=e=>{CV.custom=e.target.value;if(CV.mode==='structured'&&e.target.value.trim()){CV.scen='custom';el.querySelectorAll('[data-s]').forEach(x=>x.classList.remove('on'))}};
+ el.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{CV.scen=b.dataset.s;el.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b))});
+ 
  $('#cvStart').onclick=startConvo}
-async function startConvo(){CV.fix=$('#cvFix').value;CV.level=$('#cvLvl').value;CV.custom=($('#cvCustom').value||'').trim();
- if(CV.mode==='structured'&&!CV.scen){$('#cvMsg').textContent='Pick a situation first.';return}
+async function startConvo(){CV.fix=$('#cvFix').value;CV.level=$('#cvLvl').value;CV.scen=CV.scen||'mix';
+ if(!convoTopics().length){$('#cvMsg').textContent='Link and sync your lesson files first.';return}
+ const tp=lessonTopic(CV.scen.startsWith('f:')?CV.scen.slice(2):null);if(!tp){$('#cvMsg').textContent='No study items in that file yet. Sync it under Sources.';return}CV.topic=tp;
  $('#cvStart').disabled=true;$('#cvMsg').textContent='Setting the scene…';
- const sc=SCEN.find(s=>s.id===CV.scen);const want=CV.mode==='free'?`a free, natural conversation${CV.custom?' about '+CV.custom:''}. scene, roles and goals can be empty`:CV.scen==='custom'?CV.custom:CV.scen==='lesson'?`a realistic everyday situation that uses these recent lesson words and grammar: ${lessonVocab(20)||focus(8).map(i=>i.ko).join(', ')}`:`${sc.t.replace(/^\S+\s/,'')}: ${sc.d}`;
- try{CV.setup=await ask(`Set up a Korean speaking practice for ${want}. Speech level: ${CV.level==='casual'?'반말':'해요체'}. Give a one-sentence scene description in English, the AI's role and the learner's role (English), ${CV.mode==='free'?'no goals':'3-4 short, concrete goals for the learner (English, e.g. "Ask how much it costs")'}, 6 useful Korean phrases for the learner with English, and the AI's natural opening line in Korean (1-2 short sentences, ending with a question).`,'{"scene":"","ai_role":"","user_role":"","goals":[""],"phrases":[{"ko":"","en":""}],"opening_ko":"","opening_en":""}',{temp:0.6})}
+ const want=(CV.mode==='free'?`a free, natural conversation on the theme of this lesson (the learner can steer it). scene, roles and goals can be empty`:`a realistic everyday role-play situation on the theme of this lesson, where the learner naturally needs its words and grammar`)+`.\n${topicText(tp)}`;
+ try{CV.setup=await ask(`Set up a Korean speaking practice for ${want}. Speech level: ${CV.level==='casual'?'반말':'해요체'}. Give a one-sentence scene description in English, the AI's role and the learner's role (English), ${CV.mode==='free'?'no goals':'3-4 short, concrete goals for the learner (English, e.g. "Ask how much it costs")'}, 6 useful Korean phrases for the learner with English, and the AI's natural opening line in Korean (1-2 short sentences, ending with a question).`,'{"scene":"","ai_role":"","user_role":"","goals":[""],"phrases":[{"ko":"","en":""}],"opening_ko":"","opening_en":"","words":[{"w":"each word of opening_ko as written","base":"","en":""}]}',{temp:0.6});for(const w of CV.setup.words||[]){const k=String(w.w||'').replace(/[^가-힣]/g,'');if(k&&w.en)dictCache[k]={base:w.base||k,en:w.en,note:''}}}
  catch(e){$('#cvMsg').textContent=e.message;$('#cvStart').disabled=false;return}
  CV.on=true;CV.start=Date.now();CV.log=[];CV.done=[];CV.turns=[{who:'ai',ko:CV.setup.opening_ko||'안녕하세요!',en:CV.setup.opening_en||''}];drawConvo();speak(CV.turns[0].ko)}
 function bubble(t,i){if(t.who==='ai')return `<div class="bub ai"><div class="ko">${esc(t.ko)}</div><div class="row sm" style="gap:6px;margin-top:4px"><button data-c="say" data-i="${i}">▶</button><button data-c="en" data-i="${i}">EN</button></div><div class="sm mut en" hidden>${esc(t.en)}</div></div>`;
  const c=t.corr;const show=c&&CV.fix==='live'&&(c.original||c.natural);
  return `<div class="bub me"><div class="ko">${esc(t.ko)}</div>${show?`<div class="fix sm">${c.original?`✏️ <s class="ko">${esc(c.original)}</s> → <b class="ko">${esc(c.fixed)}</b>`:''}${c.natural?`<div>💡 More natural: <span class="ko">${esc(c.natural)}</span></div>`:''}${c.why?`<div class="mut">${esc(c.why)}</div>`:''}</div>`:''}</div>`}
 function drawConvo(){const st=CV.setup||{};const el=$('#convo');
- el.innerHTML=`<div class="cvtop"><div><b>${CV.mode==='structured'?'🎭 Role-play':'🌊 Free conversation'}</b>${st.scene?`<div class="sm mut">${esc(st.scene)}${st.user_role?` You: ${esc(st.user_role)}.`:''}</div>`:''}</div><button id="cvEnd">Finish & review</button></div>
+ el.innerHTML=`<div class="cvtop"><div><b>${CV.mode==='structured'?'🎭 Role-play':'🌊 Free conversation'}</b>${CV.topic?` <span class="sm mut">· ${esc(CV.topic.title)}</span>`:''}${st.scene?`<div class="sm mut">${esc(st.scene)}${st.user_role?` You: ${esc(st.user_role)}.`:''}</div>`:''}</div><button id="cvEnd">Finish & review</button></div>
  ${(st.goals||[]).filter(Boolean).length?`<div class="goals sm">${st.goals.map((g,i)=>`<span class="${(CV.done||[]).includes(i+1)?'ok':''}">${(CV.done||[]).includes(i+1)?'✅':'⬜'} ${esc(g)}</span>`).join('')}</div>`:''}
  ${(st.phrases||[]).length?`<details class="sm"><summary>Useful phrases</summary>${st.phrases.map(p=>`<div><span class="ko">${esc(p.ko)}</span> <span class="mut">${esc(p.en)}</span></div>`).join('')}</details>`:''}
  <div id="chat">${CV.turns.map(bubble).join('')}${CV.busy?'<div class="bub ai typing">…</div>':''}</div>
@@ -986,13 +1066,14 @@ function drawConvo(){const st=CV.setup||{};const el=$('#convo');
  $('#cvIn').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendConvo()}};
  $('#cvEnd').onclick=endConvo;
  const mic=$('#cvMic');if(mic){let on=false;DICT.onFinal(({text})=>{if($('#convo').hidden)return;const box=$('#cvIn');box.value=(box.value?box.value+' ':'')+text});
-  DICT.onState(({state})=>{on=state==='listening';const m=$('#cvMic');if(m){m.textContent=on?'■':'🎙';m.classList.toggle('r',on)}});
+  DICT.onState(({state})=>{on=state==='listening';const m=$('#cvMic');if(m){m.textContent=on?'■':state==='processing'?'⏳':'🎙';m.disabled=state==='processing';m.classList.toggle('r',on)}});
   mic.onclick=()=>{if(on){DICT.stop();return}TTS&&TTS.stop();DICT.start().catch(()=>toast('Couldn’t start the microphone. You can type instead.'))}}}
 async function sendConvo(){const box=$('#cvIn');const txt=box.value.trim();if(!txt||CV.busy)return;DICT&&DICT.stop();
  const me={who:'me',ko:txt};CV.turns.push(me);CV.busy=true;CV.hint=null;drawConvo();
  try{const r=await ask(`${cvBrief()}\n\nCONVERSATION SO FAR:\n${cvHistory()}\n\nReply to the learner's last message.`,CV_SHAPE,{temp:0.7});
   const c=r.correction||{};if(c.original||c.natural){me.corr=c;CV.log.push({...c,said:txt})}
   CV.done=Array.isArray(r.goals_done)?r.goals_done.map(Number):CV.done;CV.hint={ko:r.hint_ko,en:r.hint_en};
+  for(const w of r.words||[]){const k=String(w.w||'').replace(/[^가-힣]/g,'');if(k&&w.en)dictCache[k]={base:w.base||k,en:w.en,note:''}}
   CV.turns.push({who:'ai',ko:r.reply_ko||'…',en:r.reply_en||''});CV.busy=false;drawConvo();speak(r.reply_ko)}
  catch(e){CV.busy=false;CV.turns.pop();drawConvo();$('#cvIn').value=txt;toast(e.message)}}
 async function endConvo(){if(CV.turns.filter(t=>t.who==='me').length===0){CV.on=false;drawConvoSetup();return}
