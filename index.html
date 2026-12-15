@@ -562,11 +562,12 @@ function runStep(){const s=S.sess;const [k,t]=s.plan[s.i];
  clearInterval(tick);s.stepEnd=Date.now()+(s.left!=null?s.left:t*60e3);s.left=null;s.paused=false;$('#pauseOv')&&$('#pauseOv').remove();$('#pauseBtn').textContent='⏸ Pause';const tm=$('#timer');
  s.upFired=false;$('#timesUp').innerHTML='';$('#nextRow').hidden=!S.cfg.showNext;$('#nextBtn').textContent=s.i===s.plan.length-1?'Finish lesson ✓':`Next part: ${nextName()} →`;const up=()=>{if(s.paused)return;const r=Math.round((s.stepEnd-Date.now())/1000);if(r<=0&&!s.upFired){s.upFired=true;timesUp()}tm.classList.toggle('up',r<=0);tm.textContent=r>0?`${Math.floor(r/60)}:${String(r%60).padStart(2,'0')}`:'Time’s up'};up();tick=setInterval(up,1000);
  ({review:stReview,reading:stReading,writing:stWriting,speaking:stSpeaking,wrap:stWrap})[k](t);prepareAhead();saveResume()}
-function goNext(){const s=S.sess;if(!s)return;clearTimeout(s.autoT);clearInterval(s.cdT);$('#timesUp').innerHTML='';if(s.paused)resumePause();TTS&&TTS.stop();s.draft='';s.left=null;if(s.i<s.plan.length-1){s.i++;runStep()}else endSession(false)};
+function goNext(){const s=S.sess;if(!s)return;if(s.pre&&s.pre.wrap&&s.preWrapN!==(s.log.misses.length+(s.seen||[]).length))delete s.pre.wrap;clearTimeout(s.autoT);clearInterval(s.cdT);$('#timesUp').innerHTML='';if(s.paused)resumePause();TTS&&TTS.stop();s.draft='';s.left=null;if(s.i<s.plan.length-1){s.i++;runStep()}else endSession(false)};
 $('#endBtn').onclick=()=>endSession(false);$('#nextBtn').onclick=()=>goNext();
 // The next part's name, for Continue buttons
 const nextName=()=>{const s=S.sess;if(!s)return '';const n=s.plan[s.i+1];return n?MODES[n[0]].n:''};
-const contHTML=()=>`<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="p cont">${nextName()?`Continue to ${nextName()} →`:'Finish lesson ✓'}</button></div>`;
+const contHTML=()=>{const s=S.sess;const nx=s&&s.plan[s.i+1];if(nx&&nx[0]==='wrap'){s.preWrapN=s.log.misses.length+(s.seen||[]).length;pre('wrap',()=>wrapReq())}return contHTMLx()};
+const contHTMLx=()=>`<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="p cont">${nextName()?`Continue to ${nextName()} →`:'Finish lesson ✓'}</button></div>`;
 document.addEventListener('click',e=>{if(e.target.closest('#session .cont'))goNext()});
 function timesUp(){const s=S.sess;if(!s)return;const last=s.i>=s.plan.length-1;
  $('#timesUp').innerHTML=`<div class="tup"><span>⏰ Time’s up${last?'':` · moving on to <b>${nextName()}</b> in <b id="tupN">10</b>s`}</span><span class="row"><button id="tupMore">+2 min</button><button class="p" id="tupGo">${last?'Finish lesson ✓':'Go now'}</button></span></div>`;
@@ -591,7 +592,7 @@ function take(key,fn){const s=S.sess,pr=s&&s.pre&&s.pre[key];if(pr){delete s.pre
 function prepareAhead(){const s=S.sess;if(!s)return;const ks=s.plan.slice(s.i+1).map(([k,t])=>[k,t]);
  let d=1500;for(const [k,t] of ks){if(k==='writing')setTimeout(()=>S.sess===s&&pre('writing',()=>writingTaskReq(t)),d),d+=4000;
   if(k==='speaking')setTimeout(()=>S.sess===s&&pre('speaking',()=>speakingReq(t)),d),d+=4000}
- const nx=s.plan[s.i+1];if(nx&&nx[0]==='wrap')setTimeout(()=>S.sess===s&&pre('wrap',()=>wrapReq()),d)}
+ }
 function fail(e,retry){stage().innerHTML=`<p class="err">${esc(e.message||e)}</p><div class="row"><button id="retry">Try again</button></div>`;$('#retry').onclick=retry}
 async function speak(text,btn,rate){if(!TTS){status('Voice playback isn’t supported in this browser.');return}
  try{btn&&(btn.disabled=true);await TTS.speak(text,{rate:rate||+S.cfg.rate||.9})}catch(e){status('Could not play audio ('+(e.code||'error')+')')}finally{btn&&(btn.disabled=false)}}
@@ -626,7 +627,7 @@ function stReview(){const q=due().sort((a,b)=>(b.focus?1:0)-(a.focus?1:0)||(a.du
   $('#say').onclick=e=>speak(ex1()?it.ko+'. '+ex1():it.ko,e.currentTarget);
   stage().querySelector('.flash').addEventListener('click',e=>{const b=e.target.closest('[data-ex]');if(b)speakEmph(b.dataset.ex,b.dataset.part,b)});
   if(needsEx(it)){fillExamples([it,...pool.slice(idx+1)]).then(()=>{if(pool[idx]!==it||!it.examples)return;const f=$('#exFront'),bk=$('#exBack');if(f)f.innerHTML=`<p class="sm mut" style="margin:0 0 4px">Example:</p>${exHTML(it.examples[0],false)}`;if(bk)bk.innerHTML=`<p class="sm mut" style="margin:0 0 4px">Examples:</p>`+it.examples.map(x=>exHTML(x,true)).join('')})}const reveal=()=>{$('#back').hidden=false;$('#rev').hidden=true};$('#rev').onclick=reveal;if(keepOpen)reveal();
-  const doGrade=g=>{(g===0?S.sess.log.misses:S.sess.log.hits).push(it.ko);addPts('review',g,3);grade(it,g);const st=stats(),k=today();st.rev[k]=(st.rev[k]||0)+1;Store.dirty();idx++;saveResume();card()};
+  const doGrade=g=>{addSeen(it);(g===0?S.sess.log.misses:S.sess.log.hits).push(it.ko);addPts('review',g,3);grade(it,g);const st=stats(),k=today();st.rev[k]=(st.rev[k]||0)+1;Store.dirty();idx++;saveResume();card()};
   stage().querySelector('.grades').onclick=e=>{const b=e.target.closest('button');if(!b)return;doGrade(+b.dataset.g)};
   RV.reveal=reveal;RV.grade=g=>{if($('#back').hidden)return;doGrade(g)};
   const fl=stage().querySelector('.flash');let sx=0,sy=0,st0=0;
@@ -662,7 +663,7 @@ async function stReading(t){const f=S.sess.focus;stage().innerHTML=loadingHTML('
  const tg=(r.targets||[]).filter(x=>x&&x.text&&String(r.passage).includes(x.text));const sents=splitSents(r.passage);
  const words=sents.map((sn,k)=>`<span class="sn" data-k="${k}">${segs(sn,tg).map(g=>g.t?`<mark class="tg" title="${esc(g.t.item)}${g.t.en?' – '+esc(g.t.en):''}">${esc(g.x)}</mark>`:esc(g.x)).join('')}</span>`).join(' ');
  stage().innerHTML=`<div class="row" style="justify-content:space-between"><h3 class="ko" style="font-size:24px">${esc(r.title)}</h3><button id="say">▶ Listen</button></div><p class="passage ko">${words}</p><p class="sm mut">${tg.length?'<mark class="tg">Highlighted</mark> = your study words and grammar. ':''}Tap any word for its meaning. Read aloud once, then check the questions.</p><details><summary>Translation</summary><p>${esc(r.translation)}</p></details><h3 style="margin-top:16px">Glossary</h3><div class="gloss">${(r.glossary||[]).map(g=>`<div><span class="ko">${esc(g.ko)}</span> <span class="mut">${esc(g.en)}</span></div>`).join('')}</div><div id="qs">${(r.questions||[]).map((q,i)=>`<div class="q" data-a="${+q.answer||0}"><b>${i+1}. ${esc(q.q)}</b>${(q.options||[]).map((o,j)=>`<button data-j="${j}">${esc(o)}</button>`).join('')}</div>`).join('')}</div>`;
- $('#say').onclick=e=>readAloud(sents,tg,e.currentTarget);expectPts('reading',(r.questions||[]).length);if(!(r.questions||[]).length)stage().insertAdjacentHTML('beforeend',contHTML());
+ $('#say').onclick=e=>readAloud(sents,tg,e.currentTarget);expectPts('reading',(r.questions||[]).length);addSeen(f);if(!(r.questions||[]).length)stage().insertAdjacentHTML('beforeend',contHTML());
  
  $('#qs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const q=b.closest('.q');if(q.dataset.done)return;q.dataset.done=1;const a=+q.dataset.a;if([...$('#qs').querySelectorAll('.q')].every(x=>x.dataset.done)&&!stage().querySelector('.cont'))stage().insertAdjacentHTML('beforeend',contHTML());addPts('reading',+b.dataset.j===a?1:0,1);q.querySelectorAll('button')[a]?.classList.add('right');if(+b.dataset.j!==a)b.classList.add('wrong')}}
 
@@ -675,7 +676,7 @@ async function stWriting(t){const pick=writingPick().slice(0,t>=15?3:2);
  stage().innerHTML=`<p class="mut sm">Use: ${pick.map(i=>`<span class="pill ko">${esc(i.ko)}</span>`).join(' ')}</p><h3>${esc(p.prompt_en)}</h3><p class="ko">${esc(p.prompt_ko)}</p><details><summary>Hints</summary><ul>${(p.hints||[]).map(h=>`<li>${esc(h)}</li>`).join('')}</ul></details><textarea id="wBox" class="ko" style="margin-top:12px;min-height:160px;font-size:18px" placeholder="한국어로 써 보세요…"></textarea><div class="row" style="margin-top:8px"><button class="p" id="check">Check my writing</button>${DICT?'<button id="mic">🎙 Dictate</button>':''}</div><div id="fb"></div>`;
  wireMic('#mic','#wBox');
  {const wb=$('#wBox');wb.value=S.sess.draft||'';wb.addEventListener('input',()=>{S.sess.draft=wb.value;clearTimeout(wb._t);wb._t=setTimeout(saveResume,800)})}
- expectPts('writing',4);
+ expectPts('writing',4);addSeen(pick);
  $('#check').onclick=async()=>{const txt=$('#wBox').value.trim();if(!txt)return;$('#check').disabled=true;$('#fb').innerHTML=loadingHTML('Checking your writing… (usually 10–20 seconds)');
 
   const SHAPE='{"overall":"2-3 sentences of honest, specific English feedback","score":3,"did_well":["specific things done well"],"sentences":[{"original":"learner sentence","corrected":"minimal correction (same meaning, fix only errors)","natural":"how a Korean would naturally say it","ok":true}],"mistakes":[{"original":"the wrong part","fix":"corrected part","category":"particle|conjugation|spelling|spacing|word choice|tense|honorifics|word order|other","why":"clear English explanation of the rule, with a short example","teacher_note":"the matching teacher note text if this mistake relates to one, else empty"}],"targets":[{"ko":"target item as given","used_correctly":true,"comment":""}],"new_items":[{"type":"grammar|vocab|pronunciation|expression","ko":"","en":"","note":"","wrong":""}]}';
@@ -725,7 +726,7 @@ function wireMic(btnSel,boxSel){const b=$(btnSel);if(!b||!DICT)return;let on=fal
 function speakingReq(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;return ask(`${topicText(S.sess&&S.sess.topic)}\nWrite ${n} natural spoken Korean sentences at the learner's level for shadowing practice, on that lesson's theme. Prioritise the pronunciation points, then the grammar and vocab, from these teacher notes:\n${f.map(itemLine).join('\n')}\nFor each, give the English meaning and a short pronunciation tip (sound changes like 연음, 비음화, 경음화, 받침) written in English with Korean examples.`,'{"sentences":[{"ko":"","en":"","tip":""}]}')}
 async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage().innerHTML=loadingHTML('Preparing sentences to shadow…');
  let r;try{r=await takeC('speaking',()=>speakingReq(t))}catch(e){return fail(e,()=>stSpeaking(t))}
- const ss=r.sentences||[];expectPts('speaking',ss.length);
+ const ss=r.sentences||[];expectPts('speaking',ss.length);addSeen(f);
  stage().innerHTML=`<p class="mut sm">Listen, then say it out loud. The Korean stays hidden until you’ve tried: if it doesn’t sound right yet, you’ll see where and try again.${DICT?'':' (Speech checking needs microphone access; use the self-rating buttons.)'}</p>${ss.map((s,i)=>`<div class="sent" data-i="${i}"><div class="kohide"><div class="ko">${koHTML(s.ko)}</div><div class="veil">🔒 Listen and repeat: the Korean appears after you try</div></div><div class="mut sm">${koHTML(s.en)}</div><div class="sm tip" hidden style="margin:6px 0">💡 ${esc(s.tip)}</div><div class="row"><button data-a="play">▶ Listen</button><button data-a="slow">🐢 Slow</button>${DICT?'<button class="p" data-a="rec">🎙 Say it</button>':''}<button data-a="me">⏺ Record me</button><button data-a="mePlay" class="mePlay" hidden>🔁 Compare</button>${DICT?'':'<button data-a="good">Nailed it</button><button data-a="bad">Struggled</button>'}</div><div class="out sm"></div></div>`).join('')}`;
  const reveal=box=>{box.querySelector('.kohide').classList.add('shown');box.querySelector('.tip').hidden=false};
  const finish=(box,best,ok)=>{box.dataset.done=1;spkPts(box.dataset.i,best,true);const s=ss[+box.dataset.i];(ok?S.sess.log.hits:S.sess.log.misses).push(s.ko);
@@ -755,11 +756,18 @@ async function stSpeaking(t){const f=S.sess.focus;const n=t<=3?3:t<=8?5:8;stage(
 function similarity(a,b){if(!a&&!b)return 1;const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return 1-p[n]/Math.max(m,n)}
 
 /* wrap-up */
-function wrapReq(){const s=S.sess;const miss=[...new Set(s.log.misses)];const f=s.focus.slice(0,4);return ask(`Give a short, clear explanation for each of these study items, with 2 example sentences each, and a good English web-search phrase to find more lessons on it:\n${f.map(itemLine).join('\n')}${miss.length?`\nThings the learner got wrong this session: ${miss.join(' / ')}`:''}\nAlso write a 3-5 line note the learner can show their teacher about what still feels hard.`,'{"items":[{"ko":"","explain":"","examples":[{"ko":"","en":""}],"search":""}],"teacher_note":""}')}
+function wrapReq(){const s=S.sess;const miss=[...new Set(s.log.misses)];
+ const seen=(s.seen||[]).map(id=>S.items[id]).filter(Boolean);const missed=seen.filter(i=>miss.includes(i.ko));
+ // missed items first, then the rest of what was practised; never anything from outside this session
+ const f=[...missed,...seen.filter(i=>!missed.includes(i))].slice(0,5);const wm=[...new Set(s.mist||[])];
+ return ask(`This is the wrap-up for ONE study session. Review ONLY what the learner practised in this session (listed below). Do not bring in any other words, grammar or earlier lessons.${s.topic?` The session's lesson: "${s.topic.title}".`:''}
+Give a short, clear explanation for each of these items from this session, with 2 example sentences each, and a good English web-search phrase to find more lessons on it:
+${f.length?f.map(itemLine).join('\n'):'(no cards were reviewed: use the mistakes below)'}${miss.length?`\nWhat the learner got wrong or struggled with in this session: ${miss.join(' / ')}`:''}${wm.length?`\nTypes of writing mistakes made in this session: ${wm.join(', ')}`:''}
+Also write a 3-5 line note the learner can show their teacher about what felt hard in THIS session.`,'{"items":[{"ko":"","explain":"","examples":[{"ko":"","en":""}],"search":""}],"teacher_note":""}')}
 async function stWrap(){const s=S.sess;const miss=[...new Set(s.log.misses)];const f=s.focus.slice(0,4);stage().innerHTML=loadingHTML('Pulling together explanations and resources…');
  let r;try{r=await takeC('wrap',()=>wrapReq())}catch(e){return fail(e,()=>stWrap())}
  const links=it=>{const q=encodeURIComponent(it.ko),sq=encodeURIComponent(it.search||('Korean grammar '+it.ko));return `<a href="https://korean.dict.naver.com/koendict/#/search?query=${q}" target="_blank" rel="noopener">Naver dictionary</a><a href="https://www.youtube.com/results?search_query=${sq}" target="_blank" rel="noopener">YouTube lessons</a><a href="https://www.google.com/search?q=${sq}" target="_blank" rel="noopener">Web search</a>`};
- stage().innerHTML=`<h3>Today’s focus, explained</h3>${(r.items||[]).map(it=>`<div class="res"><b class="ko" style="font-size:19px">${esc(it.ko)}</b><p style="margin:4px 0">${esc(it.explain)}</p>${(it.examples||[]).map(x=>`<div><span class="ko">${esc(x.ko)}</span> <span class="mut sm">${esc(x.en)}</span></div>`).join('')}<div style="margin-top:6px">${links(it)}</div></div>`).join('')}<h3 style="margin-top:18px">Note for your teacher</h3><div class="sent" style="white-space:pre-wrap">${esc(r.teacher_note)}</div><button id="copyT">Copy note</button>`;
+ stage().innerHTML=`<h3>This lesson, explained</h3>${(r.items||[]).map(it=>`<div class="res"><b class="ko" style="font-size:19px">${esc(it.ko)}</b><p style="margin:4px 0">${esc(it.explain)}</p>${(it.examples||[]).map(x=>`<div><span class="ko">${esc(x.ko)}</span> <span class="mut sm">${esc(x.en)}</span></div>`).join('')}<div style="margin-top:6px">${links(it)}</div></div>`).join('')}<h3 style="margin-top:18px">Note for your teacher</h3><div class="sent" style="white-space:pre-wrap">${esc(r.teacher_note)}</div><button id="copyT">Copy note</button>`;
  if(r.teacher_note){const st=stats();st.notes.push({t:Date.now(),text:String(r.teacher_note).slice(0,800)});st.notes=st.notes.slice(-10);Store.dirty()}
  stage().insertAdjacentHTML('beforeend',contHTML());
  $('#copyT').onclick=async e=>{try{await navigator.clipboard.writeText(r.teacher_note);e.target.textContent='Copied'}catch{e.target.textContent='Select and copy the text above'}}}
@@ -948,7 +956,9 @@ const cmpKey=(a,b)=>{const x=lessonKey(a),y=lessonKey(b);for(let i=0;i<Math.max(
 const fileRank=f=>roleOf(f)==='focus'?0:kind(f.mimeType)===DOC?1:2;
 const lessonFiles=()=>(S.cfg.sources||[]).filter(x=>!isAudio(x.mimeType)).sort((a,b)=>fileRank(a)-fileRank(b)||cmpKey(a.title,b.title));
 function audioParent(s){if(s.parent&&lessonFiles().some(d=>d.title===s.parent))return s.parent;const decks=lessonFiles().filter(d=>roleOf(d)==='lesson');const all=decks.length?decks:lessonFiles();
- const nums=String(s.title).match(/\d+/g)||[];let best=all.find(d=>nums.some(n=>(String(d.title).match(/\d+/g)||[]).includes(n)));
+ const ak=lessonKey(s.title);const pre=d=>{const k=lessonKey(d.title);return k[0]!==1e9&&k.every((v,i)=>ak[i]===v)?k.length:0};
+ let best=[...all].sort((x,y)=>pre(y)-pre(x)).find(d=>pre(d)>0);
+ if(!best){const nums=String(s.title).match(/\d+/g)||[];best=all.find(d=>nums.length&&(String(d.title).match(/\d+/g)||[])[0]===nums[0])}
  if(!best){const ws=String(s.title).toLowerCase().split(/[^a-z가-힣0-9]+/).filter(w=>w.length>2&&!/^(audio|mp3|m4a|wav|recording|track)$/.test(w));best=all.find(d=>ws.some(w=>String(d.title).toLowerCase().includes(w)))}
  return best?best.title:(all[all.length-1]||{}).title||''}
 function mapSrc(src){const t=String(src||'').replace(/ \(audio\)$/,'');const s=(S.cfg.sources||[]).find(x=>x.title===t);return s&&isAudio(s.mimeType)?(audioParent(s)||t):t}
@@ -1006,6 +1016,7 @@ function showSummary(rec){show('summary');const el=$('#summary');const pts=rec.s
 
 /* ---------- resume an interrupted session ---------- */
 function spkPts(i,v,force){const s=S.sess;if(!s)return;s.spk=s.spk||{};s.spk[i]=force?v:Math.max(s.spk[i]||0,v);s.score=s.score||{};const vals=Object.values(s.spk);s.score.speaking={e:vals.reduce((a,b)=>a+b,0),p:vals.length};saveResume()}
+function addSeen(its){const s=S.sess;if(!s)return;s.seen=s.seen||[];for(const it of [].concat(its||[]))if(it&&it.id&&!s.seen.includes(it.id))s.seen.push(it.id)}
 function addPts(part,e,p){const s=S.sess;if(!s)return;s.score=s.score||{};const x=s.score[part]=s.score[part]||{e:0,p:0};x.e+=Math.max(0,Math.min(p,e));x.p+=p;saveResume()}
 // Every scored part of the lesson counts, weighted by its minutes. Unfinished work counts as 0, so skipping or getting things wrong lowers the score.
 function expectPts(part,n){const s=S.sess;if(!s)return;s.expect=s.expect||{};s.expect[part]=Math.max(s.expect[part]||0,n)}
@@ -1013,10 +1024,10 @@ function scoreOf(sc,plan,expect){sc=sc||{};expect=expect||{};const scored=(plan|
  const DEF={review:12,reading:2,writing:4,speaking:3};let tw=0,tot=0;const parts=[];
  for(const [k,mins] of scored){const v=sc[k]||{e:0,p:0};const denom=Math.max(v.p,expect[k]||DEF[k]||1);const pct=denom?v.e/denom:0;parts.push([k,pct]);tw+=mins;tot+=pct*mins}
  return {pts:Math.round(tw?tot/tw*100:0),parts}}
-function saveResume(){const s=S.sess;if(!s)return;try{localStorage.setItem('kc_resume_'+(S.user&&S.user.sub),JSON.stringify({min:s.min,plan:s.plan,i:s.i,start:s.start,log:s.log,focus:s.focus.map(i=>i.id),practice:s.practice||null,topic:s.topic?s.topic.title:null,scopeTitle:s.scopeTitle||null,cache:s.cache||{},draft:s.draft||'',score:s.score||{},expect:s.expect||{},spk:s.spk||{},mist:s.mist||[],left:s.paused?s.left:Math.max(0,(s.stepEnd||Date.now())-Date.now()),pausedTotal:s.pausedTotal||0,t:Date.now()}))}catch{}}
+function saveResume(){const s=S.sess;if(!s)return;try{localStorage.setItem('kc_resume_'+(S.user&&S.user.sub),JSON.stringify({min:s.min,plan:s.plan,i:s.i,start:s.start,log:s.log,focus:s.focus.map(i=>i.id),practice:s.practice||null,topic:s.topic?s.topic.title:null,scopeTitle:s.scopeTitle||null,cache:s.cache||{},draft:s.draft||'',score:s.score||{},seen:s.seen||[],expect:s.expect||{},spk:s.spk||{},mist:s.mist||[],left:s.paused?s.left:Math.max(0,(s.stepEnd||Date.now())-Date.now()),pausedTotal:s.pausedTotal||0,t:Date.now()}))}catch{}}
 function clearResume(){try{localStorage.removeItem('kc_resume_'+(S.user&&S.user.sub))}catch{}}
 function getResume(){try{const r=JSON.parse(localStorage.getItem('kc_resume_'+(S.user&&S.user.sub))||'null');if(r&&Date.now()-r.t<12*36e5)return r}catch{}return null}
-function resumeSession(auto){const r=getResume();if(!r)return;tempScope=r.scopeTitle||null;S.sess={min:r.min,plan:r.plan,i:r.i,start:r.start,log:r.log||{misses:[],hits:[]},focus:r.focus.map(id=>S.items[id]).filter(Boolean),practice:r.practice,scopeTitle:r.scopeTitle,topic:r.topic?lessonTopic(r.topic):null,cache:r.cache||{},draft:r.draft||'',score:r.score||{},expect:r.expect||{},spk:r.spk||{},mist:r.mist||[],left:r.left,pausedTotal:(r.pausedTotal||0)+(Date.now()-r.t)};if(!S.sess.focus.length)S.sess.focus=focus(5);show('session');runStep();if(auto){pauseSession();toast('Picked up where you left off. Tap Resume when you’re ready.')}}
+function resumeSession(auto){const r=getResume();if(!r)return;tempScope=r.scopeTitle||null;S.sess={min:r.min,plan:r.plan,i:r.i,start:r.start,log:r.log||{misses:[],hits:[]},focus:r.focus.map(id=>S.items[id]).filter(Boolean),practice:r.practice,scopeTitle:r.scopeTitle,topic:r.topic?lessonTopic(r.topic):null,cache:r.cache||{},draft:r.draft||'',score:r.score||{},seen:r.seen||[],expect:r.expect||{},spk:r.spk||{},mist:r.mist||[],left:r.left,pausedTotal:(r.pausedTotal||0)+(Date.now()-r.t)};if(!S.sess.focus.length)S.sess.focus=focus(5);show('session');runStep();if(auto){pauseSession();toast('Picked up where you left off. Tap Resume when you’re ready.')}}
 
 /* ---------- weekly summary for the teacher ---------- */
 function weeklyText(){const since=Date.now()-7*DAY;const hs=S.history.filter(h=>h.date>=since);const mins=hs.reduce((a,h)=>a+(h.minutes||0),0);
