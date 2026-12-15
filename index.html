@@ -942,8 +942,11 @@ function cardTools(it,onChange){return {
 
 /* ---------- study scope: one lesson / file ---------- */
 // Audio clips belong to a lesson deck (Slides / PowerPoint). Guess by shared numbers or words; the user can change it in Sources.
-const natKey=t=>{const n=String(t).match(/\d+/);return n?+n[0]:1e9};
-const lessonFiles=()=>(S.cfg.sources||[]).filter(x=>!isAudio(x.mimeType)).sort((a,b)=>(roleOf(a)==='focus'?0:1)-(roleOf(b)==='focus'?0:1)||natKey(a.title)-natKey(b.title)||String(a.title).localeCompare(String(b.title),undefined,{numeric:true}));
+// Lesson order: the notes doc first, then 1-1, 1-2 … 1-10, 2-1 … (uses the "unit-lesson" number in the file name; years like 2026 are ignored)
+const lessonKey=t=>{t=String(t).replace(/\b(19|20)\d{2}\b/g,' ');const m=t.match(/(\d{1,3})\s*[-–—_.]\s*(\d{1,3})(?!\d)/);if(m)return [+m[1],+m[2]];const n=t.match(/\d{1,3}/g);return n?n.map(Number).slice(0,2):[1e9]};
+const cmpKey=(a,b)=>{const x=lessonKey(a),y=lessonKey(b);for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]??-1)-(y[i]??-1);if(d)return d}return String(a).localeCompare(String(b),undefined,{numeric:true})};
+const fileRank=f=>roleOf(f)==='focus'?0:kind(f.mimeType)===DOC?1:2;
+const lessonFiles=()=>(S.cfg.sources||[]).filter(x=>!isAudio(x.mimeType)).sort((a,b)=>fileRank(a)-fileRank(b)||cmpKey(a.title,b.title));
 function audioParent(s){if(s.parent&&lessonFiles().some(d=>d.title===s.parent))return s.parent;const decks=lessonFiles().filter(d=>roleOf(d)==='lesson');const all=decks.length?decks:lessonFiles();
  const nums=String(s.title).match(/\d+/g)||[];let best=all.find(d=>nums.some(n=>(String(d.title).match(/\d+/g)||[]).includes(n)));
  if(!best){const ws=String(s.title).toLowerCase().split(/[^a-z가-힣0-9]+/).filter(w=>w.length>2&&!/^(audio|mp3|m4a|wav|recording|track)$/.test(w));best=all.find(d=>ws.some(w=>String(d.title).toLowerCase().includes(w)))}
